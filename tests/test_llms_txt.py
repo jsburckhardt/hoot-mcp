@@ -52,7 +52,7 @@ def _modules() -> set[str]:
     for p in pkg.iterdir():
         if p.name.startswith(("_", ".")) or p.name == "py.typed":
             continue
-        if p.is_dir() or p.suffix == ".py":
+        if (p.is_dir() and any(p.glob("*.py"))) or p.suffix == ".py":
             out.add(p.relative_to(ROOT).as_posix())
     return out
 
