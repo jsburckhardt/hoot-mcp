@@ -8,4 +8,4 @@
 | [ADR-20261026-supply-chain-pinning](ADR-20261026-supply-chain-pinning.md) | Pin everything and update deliberately | Accepted | 2026-10-26 |
 | [ADR-20261026-ci-in-devcontainer](ADR-20261026-ci-in-devcontainer.md) | CI runs `just verify` inside the devcontainer with least privilege | Accepted | 2026-10-26 |
 | [ADR-20261026-pr-only-delivery](ADR-20261026-pr-only-delivery.md) | Deliver all changes through PRs; local guard while unprotected | Accepted | 2026-10-26 |
-| [ADR-20261026-license-mit](ADR-20261026-license-mit.md) | License under MIT | Proposed | 2026-10-26 |
+| [ADR-20261026-license-mit](ADR-20261026-license-mit.md) | License under MIT | Accepted | 2026-10-26 |

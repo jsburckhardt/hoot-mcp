@@ -16,4 +16,4 @@ Fresh-context reviewer: 0 blockers, 2 major, 11 minor.
 | 10 | build without lock check | Comment; verify runs `uv lock --check` first |
 | 11 | Recipe docs | Added |
 | 12 | OTel test follow-up | Listed in plan |
-| 13 | License | Awaiting owner confirmation |
+| 13 | License | MIT confirmed by owner |

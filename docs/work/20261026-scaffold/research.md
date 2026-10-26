@@ -29,4 +29,4 @@ Classification: `issue` (tooling only; stack decisions are recorded in #2 ADRs).
 - Dependencies pinned (exact versions in pyproject dev group + `uv.lock`; `uv lock --check` in verify).
 
 ## Open questions
-- License: MIT assumed — owner to confirm.
+- License: MIT — confirmed by owner.
