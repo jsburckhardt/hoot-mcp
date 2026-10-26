@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+import math
+import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Final
@@ -16,6 +18,7 @@ from typing import Any, Final
 import httpx2
 
 from hoot.graph.errors import ErrorCode, GraphError
+from hoot.graph.query import Query
 
 GRAPH_HOST: Final = "graph.microsoft.com"
 GRAPH_BASE_URL: Final = f"https://{GRAPH_HOST}/v1.0"
@@ -26,9 +29,9 @@ MAX_RETRY_AFTER_S: Final = 30.0
 DEFAULT_RETRY_AFTER_S: Final = 1.0
 MAX_LIMIT: Final = 100
 DEFAULT_MAX_PAGES: Final = 10
+DEFAULT_DEADLINE_S: Final = 60.0
+_TIMEZONE_RE: Final = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
 
-ParamValue = str | int | bool
-Params = Mapping[str, ParamValue]
 TokenProvider = Callable[[], Awaitable[str]]
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -57,12 +60,14 @@ def _retry_after(response: httpx2.Response) -> float:
                 delay = (when - datetime.now(UTC)).total_seconds()
             except (TypeError, ValueError):
                 delay = DEFAULT_RETRY_AFTER_S
-    if delay != delay:  # NaN
+    if not math.isfinite(delay):
         delay = DEFAULT_RETRY_AFTER_S
     return min(max(delay, 0.0), MAX_RETRY_AFTER_S)
 
 
 def _status_code_error(status: int) -> ErrorCode:
+    if status == 400:
+        return "invalid_input"
     if status == 401:
         return "auth_required"
     if status == 403:
@@ -102,7 +107,8 @@ def is_allowed_next_link(link: object) -> bool:
         and url.port is None
         and not url.userinfo
         and url.path.startswith(GRAPH_PATH_PREFIX)
-        and ".." not in url.path.split("/")
+        and "%2e" not in url.raw_path.decode("ascii", "replace").lower()
+        and not any(seg in (".", "..") for seg in url.path.split("/"))
     )
 
 
@@ -117,9 +123,13 @@ class GraphClient:
         *,
         sleep: Sleep = asyncio.sleep,
         timeout: float = DEFAULT_TIMEOUT_S,
+        deadline: float = DEFAULT_DEADLINE_S,
     ) -> None:
-        if not timezone or '"' in timezone or any(ord(c) < 0x20 for c in timezone):
+        if not isinstance(timezone, str) or _TIMEZONE_RE.fullmatch(timezone) is None:
             raise GraphError("invalid_input")
+        if not deadline > 0:
+            raise GraphError("invalid_input")
+        self._deadline = deadline
         self._token_provider = token_provider
         self._timezone = timezone
         self._sleep = sleep
@@ -146,18 +156,28 @@ class GraphClient:
             prefer += ', outlook.body-content-type="text"'
         return prefer
 
-    async def _request(self, url: str, params: Params | None, *, body_text: bool) -> dict[str, Any]:
-        token = await self._token_provider()
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Prefer": self._prefer(body_text),
-        }
+    async def _token(self) -> str:
+        try:
+            token = await self._token_provider()
+        except Exception:
+            _log.warning("token provider failed")
+            raise GraphError("auth_required") from None
+        if not isinstance(token, str) or not token:
+            raise GraphError("auth_required")
+        return token
+
+    async def _request(
+        self, url: str, params: dict[str, str] | None, *, body_text: bool
+    ) -> dict[str, Any]:
         attempt = 0
         while True:
+            # Fetched per attempt so a refreshed token is used after throttling waits.
+            headers = {
+                "Authorization": f"Bearer {await self._token()}",
+                "Prefer": self._prefer(body_text),
+            }
             try:
-                response = await self._http.get(
-                    url, params=dict(params) if params else None, headers=headers
-                )
+                response = await self._http.get(url, params=params, headers=headers)
             except httpx2.TimeoutException:
                 _log.warning("graph request timed out")
                 raise GraphError("timeout") from None
@@ -191,15 +211,22 @@ class GraphClient:
             return data
 
     async def get(
-        self, path: str, params: Params | None = None, *, body_text: bool = False
+        self, path: str, query: Query | None = None, *, body_text: bool = False
     ) -> dict[str, Any]:
         """GET ``GRAPH_BASE_URL + path``. Path segments must already be validated/encoded."""
-        return await self._request(GRAPH_BASE_URL + _check_path(path), params, body_text=body_text)
+        url = GRAPH_BASE_URL + _check_path(path)
+        params = _params(query)
+        try:
+            async with asyncio.timeout(self._deadline):
+                return await self._request(url, params, body_text=body_text)
+        except TimeoutError:
+            _log.warning("graph call exceeded deadline")
+            raise GraphError("timeout") from None
 
     async def paginate(
         self,
         path: str,
-        params: Params | None = None,
+        query: Query | None = None,
         limit: int = MAX_LIMIT,
         max_pages: int = DEFAULT_MAX_PAGES,
         *,
@@ -215,11 +242,27 @@ class GraphClient:
             or max_pages < 1
         ):
             raise GraphError("invalid_input")
+        url = GRAPH_BASE_URL + _check_path(path)
+        params = _params(query)
+        try:
+            async with asyncio.timeout(self._deadline):
+                return await self._paginate(url, params, limit, max_pages, body_text=body_text)
+        except TimeoutError:
+            _log.warning("graph call exceeded deadline")
+            raise GraphError("timeout") from None
+
+    async def _paginate(
+        self,
+        url: str,
+        params: dict[str, str] | None,
+        limit: int,
+        max_pages: int,
+        *,
+        body_text: bool,
+    ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
-        url: str = GRAPH_BASE_URL + _check_path(path)
-        page_params: Params | None = params
         for _ in range(max_pages):
-            page = await self._request(url, page_params, body_text=body_text)
+            page = await self._request(url, params, body_text=body_text)
             value = page.get("value")
             if not isinstance(value, list):
                 raise GraphError("graph_error")
@@ -233,5 +276,13 @@ class GraphClient:
                 _log.warning("ignoring disallowed @odata.nextLink")
                 break
             url = next_link
-            page_params = None  # nextLink already carries the query
+            params = None  # nextLink already carries the query
         return items
+
+
+def _params(query: Query | None) -> dict[str, str] | None:
+    if query is None:
+        return None
+    if not isinstance(query, Query):
+        raise GraphError("invalid_input")
+    return query.to_params() or None

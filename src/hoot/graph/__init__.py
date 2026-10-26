@@ -2,13 +2,16 @@
 
 from hoot.graph.client import GRAPH_BASE_URL, GraphClient
 from hoot.graph.errors import ErrorCode, GraphError
-from hoot.graph.validation import search_term, validate_id
+from hoot.graph.query import Query
+from hoot.graph.validation import search_term, validate_id, validate_range
 
 __all__ = [
     "GRAPH_BASE_URL",
     "ErrorCode",
     "GraphClient",
     "GraphError",
+    "Query",
     "search_term",
     "validate_id",
+    "validate_range",
 ]

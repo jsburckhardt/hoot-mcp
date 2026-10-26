@@ -10,9 +10,11 @@ from typing import Final
 
 REDACTED: Final = "[REDACTED]"
 
+_SECRET_KEYS: Final = r"access_token|refresh_token|id_token|client_secret|client_info|session_state"  # noqa: S105
+
 _PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    # Authorization header (any scheme), whole value.
-    (re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)[^'\"\r\n,}]+"), r"\1" + REDACTED),
+    # Authorization header (any scheme): value up to end of line or closing quote.
+    (re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)[^'\"\r\n]+"), r"\1" + REDACTED),
     # Bearer tokens anywhere.
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9\-._~+/]+=*"), "Bearer " + REDACTED),
     # JWT-shaped strings (header.payload[.signature]).
@@ -20,17 +22,20 @@ _PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
         re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]*)?"),
         REDACTED,
     ),
-    # OAuth params in query strings, form bodies, JSON or reprs.
+    # OAuth secrets in query strings, form bodies, JSON or reprs.
     (
         re.compile(
-            r"(?i)((?<![A-Za-z0-9_])(?:access_token|refresh_token|id_token|code)"
-            r"['\"]?\s*[:=]\s*['\"]?)[^&\s'\",}]+"
+            rf"(?i)((?<![A-Za-z0-9_])(?:{_SECRET_KEYS})['\"]?\s*[:=]\s*['\"]?)[^&\s'\",}}]+"
         ),
         r"\1" + REDACTED,
     ),
+    # Auth code only in query/form (?code= / &code=) or JSON ("code": "...") context.
+    (re.compile(r"([?&]code=)[^&\s'\"#]+"), r"\1" + REDACTED),
+    (re.compile(r"(\"code\"\s*:\s*\")[^\"]+"), r"\1" + REDACTED),
 )
 
-QUIET_LOGGERS: Final = ("httpx2", "httpcore2", "msal")
+HOOT_LOGGER: Final = "hoot"
+QUIET_LOGGERS: Final = ("httpx2", "httpcore2", "msal", "mcp", "asyncio")
 
 
 def redact(text: str) -> str:
@@ -54,27 +59,44 @@ class RedactionFilter(logging.Filter):
             formatter = logging.Formatter()
             record.exc_text = redact(formatter.formatException(record.exc_info))
             record.exc_info = None
+        elif record.exc_text:
+            record.exc_text = redact(record.exc_text)
         if record.stack_info:
             record.stack_info = redact(record.stack_info)
         return True
 
 
+def _ensure_filter(handler: logging.Handler) -> None:
+    if not any(isinstance(f, RedactionFilter) for f in handler.filters):
+        handler.addFilter(RedactionFilter())
+
+
 def setup_logging(level: str | None = None) -> logging.Handler:
-    """Configure the ``hoot`` root logging: stderr, redacted, noisy libs at WARNING."""
+    """Configure logging: stderr handler on root (WARNING); ``hoot`` at HOOT_LOG_LEVEL.
+
+    Every root handler (including pre-existing ones) gets a :class:`RedactionFilter`.
+    Third-party loggers in :data:`QUIET_LOGGERS` are pinned to WARNING.
+    """
     raw = (level or os.environ.get("HOOT_LOG_LEVEL") or "WARNING").upper()
     resolved = logging.getLevelNamesMapping().get(raw, logging.WARNING)
 
     handler = logging.StreamHandler(sys.stderr)
-    handler.addFilter(RedactionFilter())
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler._hoot = True  # type: ignore[attr-defined]
 
     root = logging.getLogger()
     for existing in list(root.handlers):
         if getattr(existing, "_hoot", False):
             root.removeHandler(existing)
-    handler._hoot = True  # type: ignore[attr-defined]
     root.addHandler(handler)
-    root.setLevel(resolved)
+    root.setLevel(logging.WARNING)
+    for existing in root.handlers:
+        _ensure_filter(existing)
+
+    hoot = logging.getLogger(HOOT_LOGGER)
+    hoot.setLevel(resolved)
+    for existing in hoot.handlers:
+        _ensure_filter(existing)
 
     for name in QUIET_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
