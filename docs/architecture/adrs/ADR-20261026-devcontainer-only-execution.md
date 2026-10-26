@@ -1,0 +1,28 @@
+# ADR-20261026-devcontainer-only-execution: All project code runs inside the devcontainer
+
+- **Status:** Accepted
+- **Date:** 2026-10-26
+- **Work item:** docs/work/20261026-scaffold (issue #1)
+- **Supersedes:** —
+
+## Context
+hoot-mcp is developed on a shared host (also running Hermes) by a human and an AI agent. Installing toolchains or running untrusted dependency code on the host risks contaminating it and makes results irreproducible.
+
+## Decision
+We will run every install, build, lint, type-check, test and run command inside the repository devcontainer (`.devcontainer/`), derived from the owner's soft-factory devcontainer. The host may only run git, gh, docker and the devcontainer CLI. The devcontainer does **not** get the host Docker socket (no docker-outside-of-docker) unless a future ADR justifies it.
+
+## Alternatives
+| Option | Pros | Cons | Why rejected |
+|---|---|---|---|
+| Host venv (uv on host) | Fast, simple | Pollutes host; drift between machines | Violates host hygiene |
+| soft-factory devcontainer unchanged | Zero effort | Ships copilot/azure/tmux/glow/DooD/oh-my-zsh: large attack surface | Not needed for this project |
+| Nix/Docker compose | Reproducible | Extra tooling to learn/audit | Devcontainer is owner's standard |
+
+## Consequences
+- Positive: Reproducible env identical locally and in CI; host stays clean.
+- Negative / trade-offs: Container build adds startup time; editors must attach to the container.
+- Follow-ups: Add features only via ADR update.
+
+## Related
+- Core-components: CC-dev-environment
+- ADRs: ADR-20261026-ci-in-devcontainer

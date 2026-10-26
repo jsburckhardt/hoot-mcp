@@ -9,6 +9,8 @@
 | AC-5 | CI runs `just verify` in devcontainer; actions pinned by SHA, `contents: read` | workflow run green |
 | AC-6 | LICENSE (MIT), .gitignore, SECURITY.md | files exist |
 
+| AC-7 | ADRs + core-components for every decision this scaffold makes | indexes list them |
+
 Waves: single sequential wave (small, interdependent files) — no subagents needed.
 
 ## Follow-ups (tracked elsewhere)
