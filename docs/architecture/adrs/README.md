@@ -9,3 +9,10 @@
 | [ADR-20261026-ci-in-devcontainer](ADR-20261026-ci-in-devcontainer.md) | CI runs `just verify` inside the devcontainer with least privilege | Accepted | 2026-10-26 |
 | [ADR-20261026-pr-only-delivery](ADR-20261026-pr-only-delivery.md) | Deliver all changes through PRs; local guard while unprotected | Accepted | 2026-10-26 |
 | [ADR-20261026-license-mit](ADR-20261026-license-mit.md) | License under MIT | Accepted | 2026-10-26 |
+| [ADR-20261026-runtime-stack](ADR-20261026-runtime-stack.md) | Runtime stack: official mcp (MCPServer), msal, httpx2, keyring | Accepted | 2026-10-26 |
+| [ADR-20261026-stdio-transport](ADR-20261026-stdio-transport.md) | stdio transport only | Accepted | 2026-10-26 |
+| [ADR-20261026-auth-token-storage](ADR-20261026-auth-token-storage.md) | Bring-your-own app, device code flow, tokens in OS keyring | Accepted | 2026-10-26 |
+| [ADR-20261026-scope-capability-model](ADR-20261026-scope-capability-model.md) | Least-privilege scopes and capability-gated tools | Accepted | 2026-10-26 |
+| [ADR-20261026-untrusted-content](ADR-20261026-untrusted-content.md) | Treat mail and calendar content as untrusted data | Accepted | 2026-10-26 |
+| [ADR-20261026-errors-logging](ADR-20261026-errors-logging.md) | Errors and logging never leak secrets or content | Accepted | 2026-10-26 |
+| [ADR-20261026-release-telemetry](ADR-20261026-release-telemetry.md) | SemVer releases via PyPI trusted publishing; no telemetry | Accepted | 2026-10-26 |
