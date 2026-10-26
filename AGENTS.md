@@ -20,7 +20,7 @@ Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `
    (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
 6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport` (fixture policy: issue #10).
 7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
-8. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk exactly and that every local link resolves.
+8. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk, every local link resolves, and every `src/hoot` module is owned by a CC and listed.
 
 ## Git setup (once per clone)
 Commits are authored by the maintainer's identity and **SSH-signed** (repo-local config, never global):
@@ -52,7 +52,11 @@ Review and Verify are always required.
   Agent commits add `Co-authored-by: devvy (Hermes Agent) <devvy@users.noreply.github.com>`.
 - ADR files `docs/architecture/adrs/ADR-YYYYMMDD-slug.md`; CC files
   `docs/architecture/core-components/CC-slug.md`; update both index READMEs.
-- **Target** code layout (per core-components; modules are created by their issues): `src/hoot/{config.py,cli.py,server.py,auth/,graph/,tools/,content/}`, tests mirror under `tests/`.
+- Code layout (each module is owned by one core-component; see its "Owns paths"):
+  `src/hoot/{cli.py, config.py, logging.py, graph/, content/}` exist; `auth/` (#6), `server.py` + `tools/` (#7) planned.
+  Tests mirror under `tests/`.
+- **Every PR that adds/removes a module, ADR or CC updates `llms.txt`, this layout, and the owning CC's
+  "Owns paths".** `tests/test_llms_txt.py` fails if a `src/hoot` module is unowned or missing from `llms.txt`.
 - mypy `--strict`, ruff; typed pydantic models for every tool input/output.
 
 ## Resuming work in a new session
