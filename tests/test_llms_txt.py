@@ -44,3 +44,39 @@ def test_architecture_indexes_match_files() -> None:
 
 def test_agents_md_exists() -> None:
     assert (ROOT / "AGENTS.md").is_file()
+
+
+def _modules() -> set[str]:
+    pkg = ROOT / "src" / "hoot"
+    out = set()
+    for p in pkg.iterdir():
+        if p.name.startswith(("_", ".")) or p.name == "py.typed":
+            continue
+        if p.is_dir() or p.suffix == ".py":
+            out.add(p.relative_to(ROOT).as_posix())
+    return out
+
+
+def _owned_patterns() -> list[str]:
+    pats: list[str] = []
+    for cc in ARCH.glob("core-components/CC-*.md"):
+        for line in cc.read_text(encoding="utf-8").splitlines():
+            if line.startswith("- **Owns paths:**"):
+                pats += re.findall(r"`([^`]+)`", line)
+    return pats
+
+
+def test_every_module_is_owned_by_a_core_component() -> None:
+    pats = _owned_patterns()
+
+    def owned(mod: str) -> bool:
+        return any(p == mod or p.rstrip("*").rstrip("/") == mod for p in pats)
+
+    unowned = sorted(m for m in _modules() if not owned(m))
+    assert not unowned, f"modules without an owning CC: {unowned}"
+
+
+def test_every_module_is_listed_in_llms_txt() -> None:
+    index = (ROOT / "llms.txt").read_text(encoding="utf-8")
+    missing = sorted(m for m in _modules() if f"({m}" not in index)
+    assert not missing, f"llms.txt is missing modules: {missing}"
