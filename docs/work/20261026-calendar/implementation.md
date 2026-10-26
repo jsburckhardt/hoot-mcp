@@ -9,8 +9,8 @@ Status: done
 - `CC-tool-registry.md`: calendar tools section.
 
 ## Deviations
-- `deps=None` → factory returns no tools (keeps `python -m hoot.server` / fakes-based tests tool-less).
-- search scans ≤100 occurrences: `GraphClient.paginate` caps collected items at 100; exposed as `scanned`/`scan_capped`.
+- Factory requires `ToolDeps` (`TypeError` otherwise; review round 1).
+- search scans ≤100 occurrences via `GraphClient.paginate_page`; exposed as `scanned`/`scan_capped`/`scanned_until`.
 - Envelope keys are index-prefixed because `build_server` requires a top-level `Envelope` field.
 
 ## To verify live

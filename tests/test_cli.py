@@ -203,6 +203,9 @@ def test_serve_signed_out_lists_all_mail_tools_and_closes_client(
     assert main(["serve"]) == 0
     tools = seen["tools"]
     assert isinstance(tools, set)
-    assert {"list_folders", "list_messages", "get_message", "search_messages"} <= tools
+    assert tools == {
+        "list_folders", "list_messages", "get_message", "search_messages",
+        "list_events", "get_event", "search_events",
+    }  # fmt: skip
     assert closed == [True]
     assert capsys.readouterr().out == ""
