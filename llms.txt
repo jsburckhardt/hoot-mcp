@@ -35,6 +35,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [CC-dependencies](docs/architecture/core-components/CC-dependencies.md): Dependency management
 - [CC-dev-environment](docs/architecture/core-components/CC-dev-environment.md): Development environment
 - [CC-graph-client](docs/architecture/core-components/CC-graph-client.md): Microsoft Graph client
+- [CC-logging](docs/architecture/core-components/CC-logging.md): Logging and redaction
 - [CC-sanitiser](docs/architecture/core-components/CC-sanitiser.md): Untrusted content sanitiser
 - [CC-tool-registry](docs/architecture/core-components/CC-tool-registry.md): MCP server and tool registry
 
