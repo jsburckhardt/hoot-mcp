@@ -91,6 +91,7 @@ def test_require_client_id_missing() -> None:
         ("HOOT_KEYRING_TIMEOUT", "inf"),
         ("HOOT_KEYRING_TIMEOUT", "5e0"),
         ("HOOT_KEYRING_TIMEOUT", "+5"),
+        ("HOOT_KEYRING_TIMEOUT", "\u0665"),
         ("HOOT_ALLOW_CALENDAR_WRITE", "yes"),
         ("HOOT_ALLOW_CALENDAR_WRITE", "1"),
         ("HOOT_ALLOW_CALENDAR_WRITE", "tr ue"),

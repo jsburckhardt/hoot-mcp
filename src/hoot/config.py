@@ -40,7 +40,7 @@ ALWAYS_SCOPES = frozenset({"offline_access"})
 _GUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-_TIMEOUT_RE = re.compile(r"^\d+(\.\d+)?$")
+_TIMEOUT_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 
 
 class ConfigError(Exception):

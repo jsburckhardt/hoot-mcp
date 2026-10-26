@@ -14,3 +14,5 @@ Status: done
 | 8 | Test gaps | Added `tr ue` flag, trailing-newline GUID, `monkeypatch.delenv` of all `HOOT_*` in os.environ test |
 | 9 | `_ALL_VARS` defined after use | Moved to top of test module |
 | 10 | `ConfigError` subclassed `ValueError` | Now subclasses `Exception` |
+
+| R2 | `\d` accepts non-ASCII digits | `[0-9]` + test with Arabic-Indic digit |
