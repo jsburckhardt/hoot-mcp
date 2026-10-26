@@ -11,3 +11,4 @@
 | [CC-tool-registry](CC-tool-registry.md) | MCP server and tool registry | `src/hoot/server.py`, `src/hoot/tools/**`, `tests/tools/**` |
 | [CC-sanitiser](CC-sanitiser.md) | Untrusted content sanitiser | `src/hoot/content/**`, `tests/content/**` |
 | [CC-cli](CC-cli.md) | Command-line interface | `src/hoot/cli.py`, `tests/test_cli.py` |
+| [CC-logging](CC-logging.md) | Logging and redaction | `src/hoot/logging.py`, `tests/test_logging.py` |

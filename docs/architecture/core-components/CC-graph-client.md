@@ -23,7 +23,15 @@ New work touches this component if it:
 - MUST send `Prefer: outlook.timezone` and body-content-type text where relevant
 
 ## Interfaces
-`GraphClient.get(path, params) -> dict`, `GraphClient.paginate(path, params, limit)`, `GraphError(code, request_id)`.
+- `GraphClient(token_provider, timezone, transport=None, *, sleep=asyncio.sleep, timeout=10.0, deadline=60.0)` — `timezone` must match `^[A-Za-z0-9_+\-/]{1,64}$`; `deadline` is the overall per-call budget (retries + sleeps + pages) → `timeout`.
+- `await GraphClient.get(path, query: Query | None = None, *, body_text=False) -> dict`
+- `await GraphClient.paginate(path, query: Query | None = None, limit=100, max_pages=10, *, body_text=False) -> list[dict]`
+- `Query(top, select: tuple[str, ...], orderby, search, start, end, is_read)` — frozen; validated on construction; `Query.from_mapping(d)` rejects unknown keys; rendered to `$top/$select/$orderby/$search/startDateTime/endDateTime/$filter=isRead eq …` internally. No raw OData strings are accepted.
+- `validate_id(s) -> str` (URL-encoded segment), `search_term(s) -> str` (NFC; rejects `"`, `\`, control/format chars; KQL like `from:alice` is allowed because the term is always wrapped in quotes), `validate_range(start, end)` (tz-aware, `start < end`, ≤ 366 days).
+- `GraphError(code, request_id)`; HTTP 400 → `invalid_input`, 401 → `auth_required`, 403 → `forbidden`, 404 → `not_found`, 429/503 (after 3 retries) → `throttled`; token-provider failure → `auth_required`.
+
+## Notes
+- `validate_id` permits `/` (URL-encoded as `%2F`) because base64 Outlook IDs may contain it. This MUST be checked against real Outlook message/event IDs in #8/#9 before relying on it.
 
 ## Expectations & invariants
 - No network in tests (httpx2 `MockTransport`)
