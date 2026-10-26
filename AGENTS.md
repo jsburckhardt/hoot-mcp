@@ -1,6 +1,7 @@
 # AGENTS.md — hoot-mcp
 
-Instructions for AI coding agents. Read this first, then `llms.txt` for the repo map.
+Instructions for AI coding agents. Read this first, then `llms.txt` for the repo map and
+`docs/architecture/overview.md` for the component and sequence diagrams.
 Only open the ADRs/core-components your change touches (see "Touch triggers" in each CC).
 
 ## What this is
@@ -20,7 +21,9 @@ Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `
    (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
 6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport` (fixture policy: issue #10).
 7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
-8. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk, every local link resolves, and every `src/hoot` module is owned by a CC and listed.
+8. **Keep `docs/architecture/overview.md` diagrams current** when a PR changes components, trust boundaries or
+   the login/serve/tool-call flows (Mermaid; render-check with `docker run --rm -v $PWD:/data minlag/mermaid-cli`).
+9. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk, every local link resolves, and every `src/hoot` module is owned by a CC and listed.
 
 ## Git setup (once per clone)
 Commits are authored by the maintainer's identity and **SSH-signed** (repo-local config, never global):
