@@ -20,7 +20,7 @@ New work touches this component if it:
 - MUST parse flags as exact true/false
 
 ## Interfaces
-`load_config() -> Config`; env: `HOOT_CLIENT_ID`, `HOOT_TIMEZONE` (IANA, default `UTC`), `HOOT_LOG_LEVEL`, `HOOT_ALLOW_CALENDAR_WRITE`, `HOOT_KEYRING_TIMEOUT` (seconds, default 5).
+`load_config() -> Config`; env: `HOOT_CLIENT_ID` (GUID, normalised to lowercase), `HOOT_TIMEZONE` (IANA, default `UTC`), `HOOT_LOG_LEVEL` (one of `DEBUG`/`INFO`/`WARNING`/`ERROR`, case-insensitive, default `WARNING`), `HOOT_ALLOW_CALENDAR_WRITE` (`true`/`false`), `HOOT_KEYRING_TIMEOUT` (decimal seconds matching `^\d+(\.\d+)?$`, inclusive bounds 0.5–60, default 5). Errors raise `ConfigError(Exception)` naming the variable, never its value, with no exception chaining. `enabled_capabilities()` returns only read capabilities in v1.
 
 ## Expectations & invariants
 - Config is immutable after load

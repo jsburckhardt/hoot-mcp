@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 
 import pytest
 
@@ -14,6 +15,14 @@ from hoot.config import (
 
 GUID = "0123abcd-4567-89ef-ABCD-0123456789ab"
 
+_ALL_VARS = (
+    "HOOT_CLIENT_ID",
+    "HOOT_TIMEZONE",
+    "HOOT_LOG_LEVEL",
+    "HOOT_KEYRING_TIMEOUT",
+    "HOOT_ALLOW_CALENDAR_WRITE",
+)
+
 
 def test_defaults() -> None:
     cfg = load_config({})
@@ -26,6 +35,8 @@ def test_defaults() -> None:
 
 
 def test_reads_os_environ_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [k for k in os.environ if k.startswith("HOOT_")]:
+        monkeypatch.delenv(name)
     monkeypatch.setenv("HOOT_LOG_LEVEL", "debug")
     assert load_config().log_level == "DEBUG"
 
@@ -40,8 +51,8 @@ def test_full_valid_env() -> None:
             "HOOT_ALLOW_CALENDAR_WRITE": "TRUE",
         }
     )
-    assert cfg.client_id == GUID
-    assert cfg.require_client_id() == GUID
+    assert cfg.client_id == GUID.lower()
+    assert cfg.require_client_id() == GUID.lower()
     assert cfg.timezone == "Australia/Sydney"
     assert cfg.log_level == "INFO"
     assert cfg.keyring_timeout == 0.5
@@ -59,15 +70,6 @@ def test_empty_values_use_defaults() -> None:
     assert cfg == Config()
 
 
-_ALL_VARS = (
-    "HOOT_CLIENT_ID",
-    "HOOT_TIMEZONE",
-    "HOOT_LOG_LEVEL",
-    "HOOT_KEYRING_TIMEOUT",
-    "HOOT_ALLOW_CALENDAR_WRITE",
-)
-
-
 def test_require_client_id_missing() -> None:
     with pytest.raises(ConfigError, match="HOOT_CLIENT_ID is not set"):
         load_config({}).require_client_id()
@@ -80,13 +82,18 @@ def test_require_client_id_missing() -> None:
         ("HOOT_CLIENT_ID", GUID + "0"),
         ("HOOT_TIMEZONE", "Mars/s3cr3t"),
         ("HOOT_TIMEZONE", "../s3cr3t"),
+        ("HOOT_TIMEZONE", "Australia"),
         ("HOOT_LOG_LEVEL", "s3cr3t"),
         ("HOOT_KEYRING_TIMEOUT", "s3cr3t"),
         ("HOOT_KEYRING_TIMEOUT", "0.49"),
         ("HOOT_KEYRING_TIMEOUT", "60.01"),
         ("HOOT_KEYRING_TIMEOUT", "nan"),
+        ("HOOT_KEYRING_TIMEOUT", "inf"),
+        ("HOOT_KEYRING_TIMEOUT", "5e0"),
+        ("HOOT_KEYRING_TIMEOUT", "+5"),
         ("HOOT_ALLOW_CALENDAR_WRITE", "yes"),
         ("HOOT_ALLOW_CALENDAR_WRITE", "1"),
+        ("HOOT_ALLOW_CALENDAR_WRITE", "tr ue"),
     ],
 )
 def test_invalid_values_name_var_without_echo(var: str, secret: str) -> None:
@@ -96,6 +103,17 @@ def test_invalid_values_name_var_without_echo(var: str, secret: str) -> None:
     assert var in msg
     assert secret not in msg
     assert "s3cr3t" not in msg
+    _assert_no_leak(info.value, secret)
+
+
+def _assert_no_leak(err: BaseException, secret: str) -> None:
+    assert err.__cause__ is None
+    exc: BaseException | None = err
+    while exc is not None:
+        assert secret not in repr(exc)
+        assert secret not in str(exc)
+        exc = exc.__context__ if not exc.__suppress_context__ else None
+    assert err.__suppress_context__ or err.__context__ is None
 
 
 @pytest.mark.parametrize("value", ["0.5", "60", "5"])
@@ -115,9 +133,16 @@ def test_capabilities_and_scopes_read_only() -> None:
     assert required_scopes(caps) == {"Mail.Read", "Calendars.Read", "offline_access"}
 
 
-def test_capabilities_and_scopes_with_write() -> None:
-    caps = enabled_capabilities(Config(allow_calendar_write=True))
-    assert caps == {"mail.read", "calendar.read", "calendar.write"}
+def test_write_flag_inert_in_v1() -> None:
+    cfg = load_config({"HOOT_ALLOW_CALENDAR_WRITE": "true"})
+    assert cfg.allow_calendar_write is True
+    caps = enabled_capabilities(cfg)
+    assert "calendar.write" not in caps
+    assert caps == {"mail.read", "calendar.read"}
+
+
+def test_scopes_with_write_capability() -> None:
+    caps = {"mail.read", "calendar.read", "calendar.write"}
     assert required_scopes(caps) == {
         "Mail.Read",
         "Calendars.Read",
@@ -128,5 +153,21 @@ def test_capabilities_and_scopes_with_write() -> None:
 
 def test_required_scopes_empty_and_unknown() -> None:
     assert required_scopes([]) == {"offline_access"}
-    with pytest.raises(ConfigError, match="unknown capability"):
-        required_scopes(["mail.send"])
+    with pytest.raises(ConfigError, match="unknown capability") as info:
+        required_scopes(["mail.s3cr3t"])
+    _assert_no_leak(info.value, "mail.s3cr3t")
+
+
+def test_client_id_trailing_newline_and_lowercased() -> None:
+    assert load_config({"HOOT_CLIENT_ID": GUID + "\n"}).client_id == GUID.lower()
+
+
+def test_require_client_id_no_leak() -> None:
+    with pytest.raises(ConfigError) as info:
+        load_config({}).require_client_id()
+    _assert_no_leak(info.value, "s3cr3t")
+
+
+def test_config_error_not_value_error() -> None:
+    assert not issubclass(ConfigError, ValueError)
+    assert issubclass(ConfigError, Exception)

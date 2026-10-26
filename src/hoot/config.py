@@ -40,9 +40,10 @@ ALWAYS_SCOPES = frozenset({"offline_access"})
 _GUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+_TIMEOUT_RE = re.compile(r"^\d+(\.\d+)?$")
 
 
-class ConfigError(ValueError):
+class ConfigError(Exception):
     """Invalid or missing configuration. Messages never contain values."""
 
 
@@ -72,7 +73,7 @@ def _parse_client_id(env: Mapping[str, str]) -> str | None:
     value = _get(env, ENV_CLIENT_ID)
     if value is not None and not _GUID_RE.match(value):
         raise ConfigError(f"{ENV_CLIENT_ID} must be a GUID")
-    return value
+    return None if value is None else value.lower()
 
 
 def _parse_timezone(env: Mapping[str, str]) -> str:
@@ -81,8 +82,8 @@ def _parse_timezone(env: Mapping[str, str]) -> str:
         return DEFAULT_TIMEZONE
     try:
         ZoneInfo(value)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ConfigError(f"{ENV_TIMEZONE} must be an IANA time zone name") from exc
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ConfigError(f"{ENV_TIMEZONE} must be an IANA time zone name") from None
     return value
 
 
@@ -104,11 +105,10 @@ def _parse_keyring_timeout(env: Mapping[str, str]) -> float:
         f"{ENV_KEYRING_TIMEOUT} must be a number of seconds between "
         f"{KEYRING_TIMEOUT_MIN} and {KEYRING_TIMEOUT_MAX}"
     )
-    try:
-        seconds = float(value)
-    except ValueError:
-        raise ConfigError(msg) from None
-    # NaN fails both comparisons, so it is rejected too.
+    # Strict decimal syntax first: rejects nan/inf/exponents/signs before float().
+    if not _TIMEOUT_RE.fullmatch(value):
+        raise ConfigError(msg)
+    seconds = float(value)
     if not (KEYRING_TIMEOUT_MIN <= seconds <= KEYRING_TIMEOUT_MAX):
         raise ConfigError(msg)
     return seconds
@@ -139,10 +139,14 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
 
 
 def enabled_capabilities(config: Config) -> frozenset[str]:
-    caps = {CAP_MAIL_READ, CAP_CALENDAR_READ}
-    if config.allow_calendar_write:
-        caps.add(CAP_CALENDAR_WRITE)
-    return frozenset(caps)
+    """Capabilities enabled in v1: read-only, regardless of config.
+
+    ADR-20261026-scope-capability-model rule 7: ``HOOT_ALLOW_CALENDAR_WRITE`` is
+    parsed and kept on ``Config`` but is inert in v1, so ``calendar.write`` is
+    never enabled here.
+    """
+    del config  # flag intentionally ignored in v1 (ADR rule 7)
+    return frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ})
 
 
 def required_scopes(caps: Iterable[str]) -> frozenset[str]:
@@ -152,5 +156,5 @@ def required_scopes(caps: Iterable[str]) -> frozenset[str]:
         try:
             scopes.add(CAPABILITY_SCOPES[cap])
         except KeyError:
-            raise ConfigError(f"unknown capability: {cap}") from None
+            raise ConfigError("unknown capability requested") from None
     return frozenset(scopes)
