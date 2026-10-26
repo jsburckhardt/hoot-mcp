@@ -12,3 +12,4 @@ Status is derived from the linked issue/PR state; the column is advisory.
 | [20261026-sanitiser](20261026-sanitiser/) | #5 | Sanitiser | Done |
 | [20261026-module-map](20261026-module-map/) | #21 | Module map sync | In review |
 | [20261026-server](20261026-server/) | #7 | stdio server and tool registry | In review |
+| [20261026-mail](20261026-mail/) | #8 | Read-only mail tools | In progress |

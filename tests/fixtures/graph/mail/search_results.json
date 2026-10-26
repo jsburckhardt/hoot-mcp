@@ -1,0 +1,20 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('ada%40example.com')/messages(id,receivedDateTime,subject,from,isRead,hasAttachments,bodyPreview)",
+  "value": [
+    {
+      "@odata.etag": "W/\"CQAAABYAAADFake\"",
+      "id": "AAMkAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg02AAA=",
+      "receivedDateTime": "2026-10-23T17:05:12Z",
+      "subject": "Invoice #1042",
+      "from": {
+        "emailAddress": {
+          "name": "Contoso Billing",
+          "address": "billing@contoso.example.com"
+        }
+      },
+      "isRead": true,
+      "hasAttachments": true,
+      "bodyPreview": "Your invoice for October is attached."
+    }
+  ]
+}

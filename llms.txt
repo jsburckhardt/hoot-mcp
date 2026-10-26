@@ -51,7 +51,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/graph/](src/hoot/graph/): async Graph client, typed Query, validation, errors (CC-graph-client)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
-- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type and capability-gated `CAPABILITIES` registry (CC-tool-registry)
+- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `mail.py` (read-only mail tools) (CC-tool-registry)
 - [tests/](tests/): pytest, deterministic, no network
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 

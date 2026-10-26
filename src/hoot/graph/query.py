@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 
 from hoot.graph.errors import GraphError
@@ -25,6 +25,10 @@ class Query:
     ``search`` is a plain term (see :func:`search_term`); quotes are added here.
     ``start``/``end`` become ``startDateTime``/``endDateTime`` (calendarView).
     ``is_read`` becomes ``$filter=isRead eq true|false`` (folder listing).
+    ``received_before`` (tz-aware) becomes ``receivedDateTime lt <UTC>`` and is
+    rendered first in ``$filter`` (Graph requires ``$orderby`` properties to lead
+    ``$filter``). ``search`` cannot be combined with ``orderby`` or any filter
+    (Graph rejects ``$search`` with ``$filter``/``$orderby`` on messages).
     """
 
     top: int | None = None
@@ -34,6 +38,7 @@ class Query:
     start: datetime | None = None
     end: datetime | None = None
     is_read: bool | None = None
+    received_before: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.top is not None and (
@@ -61,6 +66,16 @@ class Query:
             validate_range(self.start, self.end)
         if self.is_read is not None and not isinstance(self.is_read, bool):
             raise GraphError("invalid_input")
+        if self.received_before is not None and (
+            not isinstance(self.received_before, datetime)
+            or self.received_before.tzinfo is None
+            or self.received_before.utcoffset() is None
+        ):
+            raise GraphError("invalid_input")
+        if self.search is not None and (
+            self.orderby is not None or self.is_read is not None or self.received_before is not None
+        ):
+            raise GraphError("invalid_input")
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> Query:
@@ -86,6 +101,12 @@ class Query:
         if self.start is not None and self.end is not None:
             params["startDateTime"] = self.start.isoformat()
             params["endDateTime"] = self.end.isoformat()
+        clauses: list[str] = []
+        if self.received_before is not None:
+            utc = self.received_before.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            clauses.append(f"receivedDateTime lt {utc}")
         if self.is_read is not None:
-            params["$filter"] = f"isRead eq {'true' if self.is_read else 'false'}"
+            clauses.append(f"isRead eq {'true' if self.is_read else 'false'}")
+        if clauses:
+            params["$filter"] = " and ".join(clauses)
         return params

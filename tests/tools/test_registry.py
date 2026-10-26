@@ -31,8 +31,7 @@ def test_table_shape() -> None:
     assert CAPABILITIES[CAP_CALENDAR_WRITE].flag == "HOOT_ALLOW_CALENDAR_WRITE"
     assert CAPABILITIES[CAP_MAIL_READ].kind is Kind.READ
     assert CAPABILITIES[CAP_MAIL_READ].flag is None
-    # v1 registers no real tools.
-    assert all(not c.factories for c in CAPABILITIES.values())
+    assert CAPABILITIES[CAP_MAIL_READ].factories  # mail tools (#8)
 
 
 def test_table_is_read_only() -> None:

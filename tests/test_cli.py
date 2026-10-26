@@ -142,13 +142,17 @@ def test_serve_runs_stdio_with_granted_scopes(monkeypatch: pytest.MonkeyPatch) -
 
     seen: dict[str, object] = {}
 
-    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+    async def fake_run_stdio(config: object, scopes: frozenset[str], deps: object) -> None:
         seen["scopes"] = scopes
+        seen["deps"] = deps
 
     monkeypatch.setattr(auth, "granted_scopes", lambda config: frozenset({"Mail.Read"}))
     monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
     assert main(["serve"]) == 0
     assert seen["scopes"] == frozenset({"Mail.Read"})
+    from hoot.tools.deps import ToolDeps
+
+    assert isinstance(seen["deps"], ToolDeps)
 
 
 def test_serve_without_login_uses_no_scopes(
@@ -160,7 +164,7 @@ def test_serve_without_login_uses_no_scopes(
 
     seen: dict[str, object] = {}
 
-    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+    async def fake_run_stdio(config: object, scopes: frozenset[str], deps: object) -> None:
         seen["scopes"] = scopes
 
     def not_signed_in(config: object) -> frozenset[str]:

@@ -73,3 +73,31 @@ def test_from_mapping_rejects_unknown(data: Any) -> None:
 def test_range_rendered() -> None:
     q = Query(start=T0, end=T0 + timedelta(days=366))
     assert q.to_params()["endDateTime"] == "2027-01-02T00:00:00+00:00"
+
+
+def test_received_before_rendered_first_in_utc() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    before = datetime(2026, 10, 20, 20, 0, tzinfo=timezone(timedelta(hours=11)))
+    params = Query(received_before=before, is_read=False).to_params()
+    assert params["$filter"] == "receivedDateTime lt 2026-10-20T09:00:00Z and isRead eq false"
+
+
+def test_received_before_requires_aware_datetime() -> None:
+    from datetime import datetime
+
+    with pytest.raises(GraphError):
+        Query(received_before=datetime(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"orderby": "receivedDateTime desc"}, {"is_read": True}, {"received_before": "aware"}],
+)
+def test_search_cannot_combine_with_filter_or_orderby(extra: dict[str, object]) -> None:
+    from datetime import UTC, datetime
+
+    if extra.get("received_before") == "aware":
+        extra = {"received_before": datetime(2026, 1, 1, tzinfo=UTC)}
+    with pytest.raises(GraphError):
+        Query(search="hello", **extra)  # type: ignore[arg-type]

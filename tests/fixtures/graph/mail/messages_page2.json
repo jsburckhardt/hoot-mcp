@@ -1,0 +1,20 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('ada%40example.com')/mailFolders('inbox')/messages(id,receivedDateTime,subject,from,isRead,hasAttachments,bodyPreview)",
+  "value": [
+    {
+      "@odata.etag": "W/\"CQAAABYAAADFake\"",
+      "id": "AAMkAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg03AAA=",
+      "receivedDateTime": "2026-10-22T06:00:00Z",
+      "subject": "Weekly digest",
+      "from": {
+        "emailAddress": {
+          "name": "Fabrikam News",
+          "address": "news@fabrikam.example.com"
+        }
+      },
+      "isRead": true,
+      "hasAttachments": false,
+      "bodyPreview": "This week at Fabrikam."
+    }
+  ]
+}
