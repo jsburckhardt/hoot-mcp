@@ -47,9 +47,10 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/cli.py](src/hoot/cli.py): `hoot` CLI entry point (CC-cli)
 - [src/hoot/config.py](src/hoot/config.py): typed env config, capabilities → scopes (CC-config)
 - [src/hoot/logging.py](src/hoot/logging.py): stderr logging + redaction (CC-logging)
+- [src/hoot/auth/](src/hoot/auth/): MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
 - [src/hoot/graph/](src/hoot/graph/): async Graph client, typed Query, validation, errors (CC-graph-client)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
-- Planned: `src/hoot/auth/` (CC-auth, #6), `src/hoot/server.py` + `src/hoot/tools/` (CC-tool-registry, #7)
+- Planned: `src/hoot/server.py` + `src/hoot/tools/` (CC-tool-registry, #7)
 - [tests/](tests/): pytest, deterministic, no network
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 

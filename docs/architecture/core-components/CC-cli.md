@@ -18,7 +18,13 @@ New work touches this component if it:
 - MUST NOT print token material
 
 ## Interfaces
-Console script `hoot` → `hoot.cli:main(argv) -> int`.
+Console script `hoot` → `hoot.cli:main(argv) -> int`. Calls `setup_logging()` first.
+- `hoot login` — device-code prompt and result on stderr.
+- `hoot logout` — stdout: result + consent revocation URL.
+- `hoot status` — stdout: account, granted scopes, access-token expiry (ISO 8601 UTC), `Warning:` lines.
+- `hoot --version` / `-V`; `hoot` without a command → usage on stderr, exit 2.
+- `ConfigError` → `hoot: configuration error: «message»`; `AuthError` → `hoot: «fixed message»`; both exit 1.
+- `serve` is added by #7 in the marked slot of `COMMANDS` in `cli.py`.
 
 ## Expectations & invariants
 - Exit codes: 0 ok, 1 runtime error, 2 usage

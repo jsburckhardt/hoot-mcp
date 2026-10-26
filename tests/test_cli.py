@@ -1,7 +1,23 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+
 import pytest
 
+import hoot.auth as auth
 from hoot import __version__
+from hoot.auth.errors import MESSAGES
 from hoot.cli import main
+from hoot.config import Config
+
+CLIENT_ID = "00000000-0000-0000-0000-000000000001"
+FAKE_TOKEN = "SECRET-ACCESS-TOKEN-cli"  # noqa: S105 - fake
+
+
+@pytest.fixture
+def env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOOT_CLIENT_ID", CLIENT_ID)
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -12,3 +28,98 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
 def test_unknown_args_return_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["nope"]) == 2
     assert "usage" in capsys.readouterr().err
+
+
+def test_no_command_is_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 2
+    assert "usage" in capsys.readouterr().err
+
+
+def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert "login" in out and "logout" in out and "status" in out
+
+
+def test_serve_not_available_yet(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["serve"]) == 2
+
+
+def test_login_prompts_on_stderr(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_login(config: Config, prompt: Callable[[str], None]) -> str:
+        assert config.client_id == CLIENT_ID
+        prompt("To sign in, open https://www.microsoft.com/link and enter the code ABCD")
+        return "user@example.com"
+
+    monkeypatch.setattr(auth, "login", fake_login)
+    assert main(["login"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "ABCD" in captured.err and "user@example.com" in captured.err
+
+
+def test_logout(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(auth, "logout", lambda config: True)
+    assert main(["logout"]) == 0
+    out = capsys.readouterr().out
+    assert "Signed out" in out and auth.CONSENT_URL in out
+
+
+def test_status_output(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    st = auth.AuthStatus(
+        username="user@example.com",
+        granted_scopes=frozenset({"Mail.Read", "Calendars.Read"}),
+        expires_at=datetime(2026, 10, 26, tzinfo=UTC),
+        warnings=("something to check",),
+    )
+    monkeypatch.setattr(auth, "status", lambda config: st)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Account: user@example.com" in out
+    assert "Granted scopes: Calendars.Read Mail.Read" in out
+    assert "2026-10-26T00:00:00+00:00" in out
+    assert "Warning: something to check" in out
+
+
+def test_status_not_signed_in(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    st = auth.AuthStatus(None, frozenset(), None, ())
+    monkeypatch.setattr(auth, "status", lambda config: st)
+    assert main(["status"]) == 0
+    assert "Not signed in" in capsys.readouterr().out
+
+
+def test_auth_error_fixed_message_exit_1(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(config: Config) -> auth.AuthStatus:
+        raise auth.AuthError("keyring_insecure")
+
+    monkeypatch.setattr(auth, "status", boom)
+    assert main(["status"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == f"hoot: {MESSAGES['keyring_insecure']}"
+    assert FAKE_TOKEN not in captured.out + captured.err
+
+
+def test_missing_client_id_is_config_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("HOOT_CLIENT_ID", raising=False)
+    assert main(["logout"]) == 1
+    assert "HOOT_CLIENT_ID is not set" in capsys.readouterr().err
+
+
+def test_invalid_client_id_value_not_echoed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOOT_CLIENT_ID", FAKE_TOKEN)
+    assert main(["status"]) == 1
+    assert FAKE_TOKEN not in capsys.readouterr().err

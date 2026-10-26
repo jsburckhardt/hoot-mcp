@@ -1,0 +1,32 @@
+"""Authentication and token storage (CC-auth)."""
+
+from hoot.auth.core import (
+    AUTHORITY,
+    CONSENT_URL,
+    RESERVED_SCOPES,
+    AuthStatus,
+    get_access_token,
+    granted_scopes,
+    login,
+    logout,
+    request_scopes,
+    status,
+)
+from hoot.auth.errors import AuthError
+from hoot.auth.store import SERVICE, is_secure_backend
+
+__all__ = [
+    "AUTHORITY",
+    "CONSENT_URL",
+    "RESERVED_SCOPES",
+    "SERVICE",
+    "AuthError",
+    "AuthStatus",
+    "get_access_token",
+    "granted_scopes",
+    "is_secure_backend",
+    "login",
+    "logout",
+    "request_scopes",
+    "status",
+]
