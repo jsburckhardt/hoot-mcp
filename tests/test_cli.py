@@ -123,3 +123,17 @@ def test_invalid_client_id_value_not_echoed(
     monkeypatch.setenv("HOOT_CLIENT_ID", FAKE_TOKEN)
     assert main(["status"]) == 1
     assert FAKE_TOKEN not in capsys.readouterr().err
+
+
+def test_unexpected_error_is_generic_exit_1(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(config: Config) -> auth.AuthStatus:
+        raise RuntimeError(f"internal detail {FAKE_TOKEN}")
+
+    monkeypatch.setattr(auth, "status", boom)
+    assert main(["status"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "hoot: unexpected error"
+    assert FAKE_TOKEN not in captured.out + captured.err
+    assert "internal detail" not in captured.err

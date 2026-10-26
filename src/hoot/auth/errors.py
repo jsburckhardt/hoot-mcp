@@ -10,6 +10,7 @@ MESSAGES: Final[dict[str, str]] = {
         "No secure OS keyring available (Secret Service or macOS Keychain required); "
         "refusing to store tokens."
     ),
+    "keyring_unavailable": "OS keyring is locked or unreachable; unlock it and retry.",
     "login_failed": "Sign-in did not complete. Run `hoot login` again.",
     "auth_failed": "Could not reach Microsoft sign-in. Check the network and retry.",
 }

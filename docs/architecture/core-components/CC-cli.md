@@ -23,7 +23,7 @@ Console script `hoot` → `hoot.cli:main(argv) -> int`. Calls `setup_logging()` 
 - `hoot logout` — stdout: result + consent revocation URL.
 - `hoot status` — stdout: account, granted scopes, access-token expiry (ISO 8601 UTC), `Warning:` lines.
 - `hoot --version` / `-V`; `hoot` without a command → usage on stderr, exit 2.
-- `ConfigError` → `hoot: configuration error: «message»`; `AuthError` → `hoot: «fixed message»`; both exit 1.
+- `ConfigError` → `hoot: configuration error: «message»`; `AuthError` → `hoot: «fixed message»`; any other exception → `hoot: unexpected error` (exception text never printed); all exit 1.
 - `serve` is added by #7 in the marked slot of `COMMANDS` in `cli.py`.
 
 ## Expectations & invariants

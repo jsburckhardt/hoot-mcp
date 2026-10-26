@@ -92,4 +92,6 @@ def main(argv: list[str] | None = None) -> int:
         _err(f"hoot: {exc}")
     except KeyboardInterrupt:
         _err("hoot: interrupted")
+    except Exception:  # never echo exception text: it may carry sensitive data
+        _err("hoot: unexpected error")
     return EXIT_ERROR

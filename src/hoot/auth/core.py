@@ -18,7 +18,7 @@ import msal  # type: ignore[import-untyped]
 
 from hoot.auth import store
 from hoot.auth.errors import AuthError
-from hoot.config import Config, enabled_capabilities, required_scopes
+from hoot.config import Config, ConfigError, enabled_capabilities, required_scopes
 
 AUTHORITY: Final = "https://login.microsoftonline.com/consumers"
 GRAPH_PREFIX: Final = "https://graph.microsoft.com/"
@@ -26,7 +26,10 @@ CONSENT_URL: Final = "https://account.live.com/consent/Manage"
 # MSAL adds these itself and raises ValueError if they are passed explicitly
 # (ClientApplication._decorate_scope in msal 1.39.0).
 RESERVED_SCOPES: Final = frozenset({"offline_access", "openid", "profile"})
+# Silent-acquisition errors that only a new interactive sign-in can fix.
+_REAUTH_ERRORS: Final = frozenset({"invalid_grant", "interaction_required", "consent_required"})
 
+# In-process only: one lock per event loop. There is no cross-process file lock.
 _LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
     weakref.WeakKeyDictionary()
 )
@@ -43,6 +46,8 @@ class AuthStatus:
 def request_scopes(config: Config) -> list[str]:
     """Scopes passed to MSAL: enabled-capability scopes minus MSAL-reserved ones."""
     scopes = required_scopes(enabled_capabilities(config)) - RESERVED_SCOPES
+    if not scopes:
+        raise ConfigError("no capability with a Graph scope is enabled")
     return sorted(scopes)
 
 
@@ -78,22 +83,26 @@ def _normalise(scope: str) -> str:
     return scope
 
 
-def _cached_access_tokens(cache: msal.SerializableTokenCache, client_id: str) -> list[Any]:
-    return list(
-        cache.search(msal.TokenCache.CredentialType.ACCESS_TOKEN, query={"client_id": client_id})
-    )
+def _select_account(accounts: list[Any]) -> Any:
+    """Exactly one cached account is supported; none or several -> ``auth_required``."""
+    if len(accounts) != 1:
+        raise AuthError("auth_required")
+    return accounts[0]
 
 
 def login(config: Config, prompt: Callable[[str], None]) -> str | None:
     """Run the device code flow. ``prompt`` receives only the URI + user code text.
 
+    Starts from an empty cache, so a new sign-in replaces any previous account.
     Returns the signed-in username (if MSAL reports one).
     """
     client_id = config.require_client_id()
-    cache = _load_cache(config)  # fails closed early if the keyring is insecure
+    scopes = request_scopes(config)
+    store.ensure_secure(config.keyring_timeout)  # fail closed before any network call
+    cache = msal.SerializableTokenCache()
     app = _build_app(client_id, cache)
     try:
-        flow = app.initiate_device_flow(scopes=request_scopes(config))
+        flow = app.initiate_device_flow(scopes=scopes)
     except Exception:
         raise AuthError("auth_failed") from None
     uri = flow.get("verification_uri")
@@ -107,7 +116,7 @@ def login(config: Config, prompt: Callable[[str], None]) -> str | None:
         raise AuthError("auth_failed") from None
     if not isinstance(result, dict) or "access_token" not in result:
         raise AuthError("login_failed")
-    _save_if_changed(config, cache)
+    store.save(client_id, cache.serialize(), config.keyring_timeout)
     claims = result.get("id_token_claims") or {}
     username = claims.get("preferred_username") if isinstance(claims, dict) else None
     return username if isinstance(username, str) else None
@@ -120,22 +129,26 @@ def logout(config: Config) -> bool:
 
 def _acquire_silent(config: Config) -> str:
     client_id = config.require_client_id()
+    scopes = request_scopes(config)
     cache = _load_cache(config)
     app = _build_app(client_id, cache)
     try:
-        accounts = app.get_accounts()
-        if not accounts:
-            raise AuthError("auth_required")
-        result = app.acquire_token_silent(request_scopes(config), account=accounts[0])
+        account = _select_account(list(app.get_accounts()))
+        result = app.acquire_token_silent(scopes, account=account)
     except AuthError:
         raise
     except Exception:
         raise AuthError("auth_failed") from None
-    # None (no refresh token) or an error dict (invalid_grant, interaction_required, ...)
-    if not isinstance(result, dict) or not isinstance(result.get("access_token"), str):
+    if result is None:  # no usable refresh token
         raise AuthError("auth_required")
+    if not isinstance(result, dict):
+        raise AuthError("auth_failed")
+    token = result.get("access_token")
+    if not isinstance(token, str):
+        if result.get("error") in _REAUTH_ERRORS:
+            raise AuthError("auth_required")
+        raise AuthError("auth_failed")
     _save_if_changed(config, cache)
-    token: str = result["access_token"]
     return token
 
 
@@ -153,23 +166,47 @@ async def get_access_token(config: Config) -> str:
         return await asyncio.to_thread(_acquire_silent, config)
 
 
+def _newest_access_token(cache: msal.SerializableTokenCache, client_id: str) -> Any | None:
+    """Newest AccessToken entry of the single cached account (``None`` if signed out)."""
+    accounts = list(cache.search(msal.TokenCache.CredentialType.ACCOUNT))
+    if not accounts:
+        return None
+    account = _select_account(accounts)
+    query = {
+        "client_id": client_id,
+        "home_account_id": account.get("home_account_id"),
+        "environment": account.get("environment"),
+        "realm": account.get("realm"),
+    }
+    entries = list(cache.search(msal.TokenCache.CredentialType.ACCESS_TOKEN, query=query))
+
+    def key(entry: Any) -> tuple[int, int]:
+        out = []
+        for field in ("cached_at", "expires_on"):
+            try:
+                out.append(int(entry.get(field, "")))
+            except (TypeError, ValueError):
+                out.append(0)
+        return out[0], out[1]
+
+    return max(entries, key=key) if entries else None
+
+
+def _granted(entry: Any | None) -> frozenset[str]:
+    target = entry.get("target") if entry is not None else None
+    if not isinstance(target, str):
+        return frozenset()
+    return frozenset(_normalise(s) for s in target.split())
+
+
 def granted_scopes(config: Config) -> frozenset[str]:
-    """Scopes Microsoft granted, from MSAL's cached token-response ``scope``.
+    """Scopes Microsoft granted, from the newest cached token-response ``scope``.
 
     MSAL stores the response ``scope`` as the AccessToken entry ``target``; tokens
     themselves are opaque and never decoded.
     """
     cache = _load_cache(config)
-    return _granted_from_cache(cache, config.require_client_id())
-
-
-def _granted_from_cache(cache: msal.SerializableTokenCache, client_id: str) -> frozenset[str]:
-    scopes: set[str] = set()
-    for entry in _cached_access_tokens(cache, client_id):
-        target = entry.get("target")
-        if isinstance(target, str):
-            scopes.update(_normalise(s) for s in target.split())
-    return frozenset(scopes)
+    return _granted(_newest_access_token(cache, config.require_client_id()))
 
 
 def status(config: Config) -> AuthStatus:
@@ -179,17 +216,17 @@ def status(config: Config) -> AuthStatus:
     accounts = list(cache.search(msal.TokenCache.CredentialType.ACCOUNT))
     username: str | None = None
     if accounts:
-        raw = accounts[0].get("username")
+        raw = _select_account(accounts).get("username")
         username = raw if isinstance(raw, str) else None
 
-    granted = _granted_from_cache(cache, client_id)
-    expiries: list[int] = []
-    for entry in _cached_access_tokens(cache, client_id):
+    entry = _newest_access_token(cache, client_id)
+    granted = _granted(entry)
+    expires_at: datetime | None = None
+    if entry is not None:
         try:
-            expiries.append(int(entry.get("expires_on", "")))
-        except (TypeError, ValueError):
-            continue
-    expires_at = datetime.fromtimestamp(max(expiries), UTC) if expiries else None
+            expires_at = datetime.fromtimestamp(int(entry.get("expires_on", "")), UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            expires_at = None
 
     warnings: list[str] = []
     if config.allow_calendar_write:
