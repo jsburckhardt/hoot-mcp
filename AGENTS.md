@@ -53,7 +53,7 @@ Review and Verify are always required.
 - ADR files `docs/architecture/adrs/ADR-YYYYMMDD-slug.md`; CC files
   `docs/architecture/core-components/CC-slug.md`; update both index READMEs.
 - Code layout (each module is owned by one core-component; see its "Owns paths"):
-  `src/hoot/{cli.py, config.py, logging.py, auth/, graph/, content/}` exist; `server.py` + `tools/` (#7) planned.
+  `src/hoot/{cli.py, config.py, logging.py, server.py, auth/, graph/, tools/, content/}`.
   Tests mirror under `tests/`.
 - **Every PR that adds/removes a module, ADR or CC updates `llms.txt`, this layout, and the owning CC's
   "Owns paths".** `tests/test_llms_txt.py` fails if a `src/hoot` module is unowned or missing from `llms.txt`.

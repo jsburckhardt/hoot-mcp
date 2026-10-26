@@ -40,6 +40,11 @@ Rules:
 - Negative / trade-offs: Re-login needed when toggling capabilities.
 - Follow-ups: Contract test: write tools absent unless flag AND scope (#7).
 
+## Amendments
+- 2026-10-26 (#7): for the over-scope check (granted ⊆ enabled scopes), the OIDC scopes `openid`, `profile`,
+  `email` and `offline_access` are ignored — MSAL adds them itself. Scopes are compared after strip + lower-case
+  and removal of the `https://graph.microsoft.com/` and `00000003-0000-0000-c000-000000000000/` prefixes.
+
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth
 - ADRs: ADR-20261026-auth-token-storage
