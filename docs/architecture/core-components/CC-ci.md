@@ -1,0 +1,35 @@
+# CC-ci: Continuous integration and repo governance
+
+- **Status:** Adopted
+- **Type:** cross-cutting concern
+- **Owns paths:** `.github/**`
+- **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning
+
+## Purpose
+Gives an independent, least-privilege verdict on every PR and guards the PR-only delivery model.
+
+## Touch triggers
+New work touches this component if it:
+- adds or edits a workflow
+- changes token permissions, triggers or secrets
+- changes merge/branch policy
+
+## Rules
+- MUST pin actions by full commit SHA
+- MUST default to `permissions: contents: read`; elevate per job only with an ADR
+- MUST use `persist-credentials: false` on checkout
+- MUST run `just verify` in the devcontainer
+- MUST NOT expose secrets to PR workflows
+- MUST deliver changes via PR; never push to main
+
+## Interfaces
+Workflow `ci` / job `verify` (future required status check).
+
+## Expectations & invariants
+- CI result equals local `just verify`
+
+## Testing
+Workflow runs on every PR.
+
+## Exceptions
+- Changes require an ADR update approved by the owner.

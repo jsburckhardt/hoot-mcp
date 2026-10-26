@@ -1,0 +1,55 @@
+set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
+
+# List recipes
+default:
+    @just --list
+
+# Install pinned dependencies (from uv.lock) and Python
+setup:
+    uv sync --locked
+
+# Run the MCP server over stdio
+run *args:
+    uv run --locked hoot {{args}}
+
+# Run tests
+test *args:
+    uv run --locked pytest {{args}}
+
+# Lint with ruff
+lint:
+    uv run --locked ruff check .
+
+# Format and auto-fix
+format:
+    uv run --locked ruff format .
+    uv run --locked ruff check --fix .
+
+# Check formatting
+format-check:
+    uv run --locked ruff format --check .
+
+# Type-check (mypy strict)
+type-check:
+    uv run --locked mypy
+
+# Build sdist and wheel (verify runs `uv lock --check` first)
+build:
+    rm -rf dist
+    uv build
+
+# Fast loop while building
+verify-focused:
+    just lint
+    just type-check
+    just test
+
+# Full gate: run before review and in CI
+verify:
+    git diff --check
+    uv lock --check
+    just format-check
+    just lint
+    just type-check
+    just test
+    just build

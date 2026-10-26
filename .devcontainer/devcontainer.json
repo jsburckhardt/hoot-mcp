@@ -1,0 +1,41 @@
+{
+    "name": "hoot-mcp",
+    "build": {
+        "dockerfile": "Dockerfile"
+    },
+    "features": {
+        "ghcr.io/devcontainers/features/common-utils:2": {
+            "installOhMyZsh": false
+        },
+        "ghcr.io/jsburckhardt/devcontainer-features/uv:1": {
+            "shellautocompletion": true
+        },
+        "ghcr.io/jsburckhardt/devcontainer-features/just:1": {},
+        "ghcr.io/devcontainers/features/github-cli:1": {}
+    },
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "files.insertFinalNewline": true,
+                "files.trimTrailingWhitespace": true,
+                "python.defaultInterpreterPath": "/home/vscode/.venv/bin/python"
+            },
+            "extensions": [
+                "charliermarsh.ruff",
+                "ms-python.python",
+                "ms-python.mypy-type-checker",
+                "tamasfe.even-better-toml",
+                "GitHub.vscode-github-actions"
+            ]
+        }
+    },
+    "containerEnv": {
+        "PYTHONUNBUFFERED": "1",
+        "UV_LINK_MODE": "copy",
+        "UV_PROJECT_ENVIRONMENT": "/home/vscode/.venv",
+        "GIT_PAGER": "",
+        "GH_PAGER": ""
+    },
+    "postCreateCommand": "just setup",
+    "remoteUser": "vscode"
+}
