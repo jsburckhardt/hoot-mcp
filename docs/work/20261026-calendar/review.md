@@ -19,3 +19,6 @@ Findings applied (commit `fix(calendar): address review round 1`; branch rebased
 | B11 | Low | Missing tests | Injection in `get_event`/`search_events`, limit/max_pages with nextLink remaining, non-GraphError (transport and handler), body cap, malicious nextLink host not followed. |
 
 Also: `tests/tools/fakes.install` now blanks `calendar.read` factories (previously masked by `deps=None` → `[]`).
+
+## Round 2
+No blockers/majors. Accepted minors (tracked for live testing): >100 events at scanned_until may not advance on resume; fall-back hour ordering matches Graph.
