@@ -18,24 +18,29 @@ Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `
 5. **Security:** least-privilege scopes; no tokens/secrets/mail content in code, logs, errors,
    fixtures, issues or PRs; tokens only in OS keyring; treat mail/calendar content as untrusted
    (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
-6. **Tests are deterministic:** no network, Graph mocked via `httpx2.MockTransport` or recorded fixtures.
+6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport` (fixture policy: issue #10).
 7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
-8. **Keep `llms.txt` current** when adding/removing ADRs, CCs or top-level files (a test enforces it).
+8. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk exactly and that every local link resolves.
 
 ## Git setup (once per clone)
+Commits are authored by the maintainer's identity and **SSH-signed** (repo-local config, never global):
 ```
-git config user.name jsburckhardt
-git config user.email jsburckhardt@gmail.com
+git config user.name  "<maintainer>"
+git config user.email "<maintainer email>"
 git config gpg.format ssh
-git config user.signingkey ~/.ssh/id_ed25519
+git config user.signingkey <path to signing key>
 git config commit.gpgsign true
 git config tag.gpgsign true
 ```
+Check: `git log -1 --format=%G?` prints `G`.
 Install the guard: `.git/hooks/pre-push` rejecting `refs/heads/main` (repo is unprotected while private).
 
 ## Pipeline per issue: Research → Plan → Implement (+Review ≤2 rounds) → Verify
 Work-item docs in `docs/work/YYYYMMDD-slug/` (`research.md`, `plan.md`, `implementation.md`,
-`review.md`, `verify.md`) and a row in `docs/work/README.md`.
+`review.md`, `verify.md`) and a row in `docs/work/README.md`. Each file starts with
+`Status: done | in-progress | skipped (reason)`; a missing file means the stage has not started.
+Small docs-only changes may fold Research into `plan.md` (mark `research.md` as skipped there);
+Review and Verify are always required.
 - **Research:** read issue, relevant ADRs/CCs; constraints, risks, open questions. No code.
 - **Plan:** ACs `AC-1..n` mapped to tasks + evidence; parallel waves; ADR/CC changes first.
 - **Implement:** code + tests + docs together; `just verify-focused`.
@@ -47,16 +52,16 @@ Work-item docs in `docs/work/YYYYMMDD-slug/` (`research.md`, `plan.md`, `impleme
   Agent commits add `Co-authored-by: devvy (Hermes Agent) <devvy@users.noreply.github.com>`.
 - ADR files `docs/architecture/adrs/ADR-YYYYMMDD-slug.md`; CC files
   `docs/architecture/core-components/CC-slug.md`; update both index READMEs.
-- Code layout: `src/hoot/{config.py,cli.py,server.py,auth/,graph/,tools/,content/}`, tests mirror under `tests/`.
+- **Target** code layout (per core-components; modules are created by their issues): `src/hoot/{config.py,cli.py,server.py,auth/,graph/,tools/,content/}`, tests mirror under `tests/`.
 - mypy `--strict`, ruff; typed pydantic models for every tool input/output.
 
 ## Resuming work in a new session
 State is never stored here — derive it:
-1. `gh issue list -R jsburckhardt/hoot-mcp --state open` and `gh pr list` (open PRs = in review).
-2. `docs/work/README.md` → latest work item; read its `plan.md`/`implementation.md` for where it stopped.
-3. `git branch -a` for in-flight branches. Continue at the first unfinished pipeline stage.
-4. v1 issue order: #3 #4 #5 (parallel) → #6 #7 → #8 #9 → #10 #11 #12.
+1. `gh issue list --state open` and `gh pr list` (open PR = in review; merged PR = done).
+2. Sequencing and dependencies: tracking issue #16 (`gh issue view 16`).
+3. `docs/work/README.md` → work-item folder → first stage file not `Status: done`.
+4. `git branch -a` for in-flight branches. Continue at the first unfinished pipeline stage.
 
-## Owner preferences
+## Maintainer preferences
 Discuss before creating anything new outside the agreed issues. Small, boring, auditable code;
 official SDKs; few dependencies. Don't ask the owner obvious questions — decide and record.

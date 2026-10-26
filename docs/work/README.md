@@ -1,5 +1,7 @@
 # Work items
 
+Status is derived from the linked issue/PR state; the column is advisory.
+
 | Folder | Issue | Title | Status |
 |---|---|---|---|
 | [20261026-scaffold](20261026-scaffold/) | #1 | Scaffold repo | Done |

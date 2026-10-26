@@ -40,14 +40,15 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 
 ## Work
 - [Work items index](docs/work/README.md): one folder per issue with research/plan/implementation/review/verify
-- [Issues](https://github.com/jsburckhardt/hoot-mcp/issues)
+- [Issues](https://github.com/jsburckhardt/hoot-mcp/issues); v1 order in tracking issue #16
 
 ## Code
-- [src/hoot/](src/hoot/): package (config, cli, server, auth/, graph/, tools/, content/)
+- [src/hoot/](src/hoot/): package; target modules per core-components
 - [tests/](tests/): pytest, deterministic, no network
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 
 ## Optional
 - [.devcontainer/](.devcontainer/): dev environment
+- [.python-version](.python-version): pinned Python
 - [.github/workflows/ci.yml](.github/workflows/ci.yml): CI runs `just verify` in devcontainer
 - [SECURITY.md](SECURITY.md), [LICENSE](LICENSE)

@@ -1,6 +1,8 @@
+Status: done
+
 # #15 AGENTS.md and llms.txt
 
-Research: llmstxt.org format (H1, blockquote summary, H2 link sections, `Optional` section); AGENTS.md is the cross-tool agent instruction convention. State is derived from GitHub + work index, never stored, so files don't go stale.
+Research (folded in; `research.md` skipped — small docs change): llmstxt.org format (H1, blockquote summary, H2 link sections, `Optional` section); AGENTS.md is the cross-tool agent instruction convention. State is derived from GitHub + work index, never stored, so files don't go stale.
 
 | AC | Deliverable | Evidence |
 |---|---|---|
