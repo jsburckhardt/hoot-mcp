@@ -1,0 +1,65 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/calendarView(id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview)",
+  "value": [
+    {
+      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw3==\"",
+      "id": "AAMkAGI2TG93AAA3=",
+      "subject": "Weekly sync",
+      "bodyPreview": "Agenda: status updates.",
+      "start": {
+        "dateTime": "2026-11-03T09:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "end": {
+        "dateTime": "2026-11-03T09:30:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "busy",
+      "type": "occurrence",
+      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "location": {
+        "displayName": "Conf Room Baker",
+        "locationType": "default",
+        "uniqueIdType": "unknown"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "Alex Wilber",
+          "address": "alexw@contoso.com"
+        }
+      }
+    },
+    {
+      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw4==\"",
+      "id": "AAMkAGI2TG93AAA4=",
+      "subject": "Team offsite",
+      "bodyPreview": "Planning day.",
+      "start": {
+        "dateTime": "2026-11-05T00:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "end": {
+        "dateTime": "2026-11-06T00:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "isAllDay": true,
+      "isCancelled": false,
+      "showAs": "oof",
+      "type": "exception",
+      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "location": {
+        "displayName": "Contoso HQ",
+        "locationType": "default",
+        "uniqueIdType": "unknown"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "Alex Wilber",
+          "address": "alexw@contoso.com"
+        }
+      }
+    }
+  ]
+}

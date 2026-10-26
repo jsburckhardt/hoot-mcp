@@ -5,9 +5,10 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel
 
-from hoot.config import CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
+from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
 from hoot.server import build_server
 from hoot.tools import CAPABILITIES, Kind, scope_key
+from hoot.tools.calendar import calendar_tools
 
 from .fakes import ALL_CAPS, FAKE_READ, FAKE_WRITE, fake_deps, install
 
@@ -32,6 +33,9 @@ def test_table_shape() -> None:
     assert CAPABILITIES[CAP_MAIL_READ].kind is Kind.READ
     assert CAPABILITIES[CAP_MAIL_READ].flag is None
     assert CAPABILITIES[CAP_MAIL_READ].factories  # mail tools (#8)
+    # No write tools yet; calendar.read is wired to the calendar factory (#9).
+    assert not CAPABILITIES[CAP_CALENDAR_WRITE].factories
+    assert calendar_tools in CAPABILITIES[CAP_CALENDAR_READ].factories
 
 
 def test_table_is_read_only() -> None:

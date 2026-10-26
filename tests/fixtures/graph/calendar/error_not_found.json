@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "ErrorItemNotFound",
+    "message": "The specified object was not found in the store.",
+    "innerError": {
+      "date": "2026-10-26T00:00:00",
+      "request-id": "7d5b0e5c-0000-4000-8000-000000000001",
+      "client-request-id": "7d5b0e5c-0000-4000-8000-000000000001"
+    }
+  }
+}

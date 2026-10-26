@@ -1,0 +1,61 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/events(id,subject,start,end,isAllDay,location,organizer,attendees,showAs,isCancelled,seriesMasterId,type,body,onlineMeeting)/$entity",
+  "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw1==\"",
+  "id": "AAMkAGI2TG93AAA1=",
+  "subject": "Weekly sync",
+  "body": {
+    "contentType": "text",
+    "content": "Agenda:\r\n- status updates\r\n- blockers"
+  },
+  "start": {
+    "dateTime": "2026-10-27T09:00:00.0000000",
+    "timeZone": "Australia/Sydney"
+  },
+  "end": {
+    "dateTime": "2026-10-27T09:30:00.0000000",
+    "timeZone": "Australia/Sydney"
+  },
+  "isAllDay": false,
+  "isCancelled": false,
+  "showAs": "busy",
+  "type": "occurrence",
+  "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+  "location": {
+    "displayName": "Conf Room Baker",
+    "locationType": "conferenceRoom",
+    "uniqueIdType": "unknown"
+  },
+  "organizer": {
+    "emailAddress": {
+      "name": "Alex Wilber",
+      "address": "alexw@contoso.com"
+    }
+  },
+  "attendees": [
+    {
+      "type": "required",
+      "status": {
+        "response": "accepted",
+        "time": "2026-10-20T01:00:00Z"
+      },
+      "emailAddress": {
+        "name": "Megan Bowen",
+        "address": "meganb@contoso.com"
+      }
+    },
+    {
+      "type": "optional",
+      "status": {
+        "response": "none",
+        "time": "0001-01-01T00:00:00Z"
+      },
+      "emailAddress": {
+        "name": "Adele Vance",
+        "address": "adelev@contoso.com"
+      }
+    }
+  ],
+  "onlineMeeting": {
+    "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_example%40thread.v2/0"
+  }
+}

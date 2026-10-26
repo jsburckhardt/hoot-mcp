@@ -86,6 +86,28 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
   from_name, from_address, to, cc, body` (body capped at `BODY_LIMIT`); `has_attachments` only, no attachment data.
 - `search_messages(query, limit=20)` → `/me/messages?$search="…"` (no `$filter`/`$orderby`; relevance order).
 
+## Calendar tools (`calendar.read`, #9)
+`hoot.tools.calendar.calendar_tools(deps)` — factory typed against a local `_HasGraph` protocol (`graph: GraphClient`,
+`config: Config`; satisfied by `hoot.tools.deps.ToolDeps`). `deps=None` → no tools (no Graph client to serve them).
+All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
+- `list_events(start, end, limit=25 ≤100)` → `GET /me/calendarView?startDateTime&endDateTime&$top=50&$orderby=start/dateTime
+  &$select=id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview`,
+  following `@odata.nextLink` (≤5 pages). Recurring series come back as `occurrence`/`exception` items.
+- `get_event(id)` → `GET /me/events/{validate_id(id)}?$select=…,attendees,body,onlineMeeting` with
+  `Prefer: outlook.body-content-type="text"`.
+- `search_events(query, start, end, limit)` — Graph has no `$search`/`$filter contains` for events, so it reads the
+  calendarView of the range (≤366 days) and filters **client-side**, case-insensitively, on subject, location and
+  bodyPreview. It inspects at most the first 100 occurrences (earliest first); `scanned`/`scan_capped` report this,
+  and the tool description tells the agent to narrow the range.
+- Ranges: ISO 8601; naive datetimes get the configured `HOOT_TIMEZONE`; `validate_range` (tz-aware, start<end, ≤366
+  days) runs before any request. Responses use `Prefer: outlook.timezone="<HOOT_TIMEZONE>"` (set by the Graph client).
+- Output: metadata (ids, `start`/`end` `{date_time,time_zone}`, `is_all_day`, `is_cancelled`, `show_as`, `type`,
+  `series_master_id`, attendee `type`/`response`) is outside; subject, location, body/bodyPreview, organizer and
+  attendee names/e-mails, join URL go into ONE `content: Envelope` per response (one nonce). Keys: list/search
+  `"<index>.subject|location|body_preview|organizer_name|organizer_email"`; get_event `subject`, `location`, `body`
+  (≤`BODY_LIMIT`), `organizer_name`, `organizer_email`, `join_url`, `attendees.<index>.name|email`.
+- Errors: `GraphError` → MCP `ToolError` with the fixed `GraphError.message` (+ request-id); no Graph bodies.
+
 ## Expectations & invariants
 - Read tools always registered (return `auth_required` when logged out)
 - Write tools absent unless flag AND scope; absent if granted scopes exceed enabled
