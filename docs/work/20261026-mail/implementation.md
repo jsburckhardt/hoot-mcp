@@ -10,12 +10,11 @@ Status: done
   CLI/registry test updates.
 
 ## Deviations
-- Paging is `before` timestamp + `next_before`, not an opaque cursor (ties at the boundary timestamp may be skipped).
-- `unread_only` without `before` sends no `$orderby` (Graph `$filter`/`$orderby` rule); relies on default order.
+- Paging uses an opaque `next_cursor` (review round 1); see CC-tool-registry.
 - Attachments: `has_attachments` only.
 
 ## Verify live (assumptions)
-- Default ordering of `/messages` with `$filter=isRead eq false` is newest first.
+- `receivedDateTime le … and isRead eq false` + `$orderby=receivedDateTime desc` accepted.
 - `receivedDateTime lt … and isRead eq false` + `$orderby=receivedDateTime desc` accepted (no InefficientFilter).
 - `receivedDateTime` stays UTC `Z` regardless of `Prefer: outlook.timezone`.
 - Well-known folder `archive` exists for consumer Outlook.com accounts.

@@ -226,6 +226,48 @@ def test_paginate_limit_cap(limit: int) -> None:
     assert ei.value.code == "invalid_input"
 
 
+async def _page_flag(c: GraphClient, *a: Any, **kw: Any) -> tuple[list[dict[str, Any]], bool]:
+    async with c:
+        return await c.paginate_page(*a, **kw)
+
+
+NEXT = f"{GRAPH_BASE_URL}/me/events?$skiptoken=abc"
+
+
+@pytest.mark.parametrize(
+    ("pages", "limit", "max_pages", "count", "truncated"),
+    [
+        ([([1, 2], None)], 5, 10, 2, False),  # short last page
+        ([([1, 2], None)], 2, 10, 2, False),  # exactly limit, no nextLink
+        ([([1, 2], NEXT)], 2, 10, 2, True),  # exactly limit, nextLink pending
+        ([([1, 2, 3], None)], 2, 10, 2, True),  # page larger than limit
+        ([([1], NEXT), ([2], NEXT)], 10, 2, 2, True),  # max_pages hit with nextLink
+        ([([1], NEXT), ([2], None)], 10, 2, 2, False),  # max_pages hit, no nextLink
+        ([([1], "https://evil.example/v1.0/me")], 10, 10, 1, True),  # disallowed link
+    ],
+)
+def test_paginate_page_truncated_flag(
+    pages: list[tuple[list[int], str | None]],
+    limit: int,
+    max_pages: int,
+    count: int,
+    truncated: bool,
+) -> None:
+    rec = Recorder(*[_page(items, link) for items, link in pages])
+    items, flag = run(_page_flag(rec.client(), "/me/events", None, limit, max_pages))
+    assert len(items) == count
+    assert flag is truncated
+
+
+def test_paginate_page_two_full_pages_with_next_link_is_truncated() -> None:
+    rec = Recorder(_page(list(range(50)), NEXT), _page(list(range(50, 100)), NEXT))
+    items, flag = run(_page_flag(rec.client(), "/me/events", None, 100))
+    assert len(items) == 100 and flag is True
+    rec = Recorder(_page(list(range(50)), NEXT), _page(list(range(50, 100))))
+    items, flag = run(_page_flag(rec.client(), "/me/events", None, 100))
+    assert len(items) == 100 and flag is False
+
+
 def test_paginate_missing_value() -> None:
     rec = Recorder(httpx2.Response(200, json={"x": 1}))
     with pytest.raises(GraphError):

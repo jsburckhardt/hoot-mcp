@@ -175,3 +175,34 @@ def test_serve_without_login_uses_no_scopes(
     assert main(["serve"]) == 0
     assert seen["scopes"] == frozenset()
     assert capsys.readouterr().out == ""
+
+
+def test_serve_signed_out_lists_all_mail_tools_and_closes_client(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Real `hoot serve` path (run_stdio + build_server + make_deps), stdio replaced."""
+    from mcp.server.mcpserver import MCPServer
+
+    from hoot.graph import GraphClient
+
+    seen: dict[str, object] = {}
+    closed: list[bool] = []
+
+    async def fake_run_stdio_async(self: MCPServer) -> None:
+        seen["tools"] = {t.name for t in await self.list_tools()}
+
+    async def fake_aclose(self: GraphClient) -> None:
+        closed.append(True)
+
+    def not_signed_in(config: object) -> frozenset[str]:
+        raise auth.AuthError("auth_required")
+
+    monkeypatch.setattr(auth, "granted_scopes", not_signed_in)
+    monkeypatch.setattr(MCPServer, "run_stdio_async", fake_run_stdio_async)
+    monkeypatch.setattr(GraphClient, "aclose", fake_aclose)
+    assert main(["serve"]) == 0
+    tools = seen["tools"]
+    assert isinstance(tools, set)
+    assert {"list_folders", "list_messages", "get_message", "search_messages"} <= tools
+    assert closed == [True]
+    assert capsys.readouterr().out == ""

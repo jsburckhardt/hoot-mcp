@@ -16,6 +16,17 @@ class ToolDeps:
     graph: GraphClient
     config: Config
 
+    async def aclose(self) -> None:
+        """Release the shared Graph client (owned by ``run_stdio``)."""
+        await self.graph.aclose()
+
+
+def require_deps(deps: object) -> ToolDeps:
+    """Factories call this: anything other than ``ToolDeps`` is a wiring bug (TypeError)."""
+    if not isinstance(deps, ToolDeps):
+        raise TypeError("tool factories require hoot.tools.deps.ToolDeps")
+    return deps
+
 
 def make_deps(config: Config) -> ToolDeps:
     """Build production deps: Graph client fed by silent token acquisition (never interactive)."""

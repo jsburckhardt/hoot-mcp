@@ -4,7 +4,7 @@ import pytest
 from hoot.config import Config
 from hoot.server import build_server
 
-from .fakes import FIXTURES, install
+from .fakes import FIXTURES, fake_deps, install
 
 GRANTED = frozenset({"Mail.Read", "Calendars.Read", "Calendars.ReadWrite", "offline_access"})
 
@@ -29,7 +29,7 @@ async def test_every_tool_has_schemas_and_fixtures_validate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     install(monkeypatch)
-    server = build_server(Config(allow_calendar_write=True), GRANTED)
+    server = build_server(Config(allow_calendar_write=True), GRANTED, fake_deps())
     tools = await server.list_tools()
     assert {t.name for t in tools} == set(FIXTURES)
     for tool in tools:
@@ -49,7 +49,7 @@ async def test_content_tool_envelope_schema_requires_untrusted_and_notice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     install(monkeypatch)
-    server = build_server(Config(), GRANTED)
+    server = build_server(Config(), GRANTED, fake_deps())
     (tool,) = [t for t in await server.list_tools() if t.name == "fake_read"]
     out = tool.output_schema
     assert out is not None

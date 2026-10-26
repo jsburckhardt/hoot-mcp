@@ -7,14 +7,27 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
 
+import httpx2
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_READ
+from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
 from hoot.content import TRUST_NOTICE, Envelope, envelope, new_nonce
+from hoot.graph import GraphClient
 from hoot.tools import CAPABILITIES, Capability, Kind, ToolSpec, registry
+from hoot.tools.deps import ToolDeps
 
 ALL_CAPS = frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ, CAP_CALENDAR_WRITE})
+
+
+def fake_deps(config: Config | None = None) -> ToolDeps:
+    """ToolDeps whose Graph client never reaches the network (every call -> HTTP 500)."""
+
+    async def token() -> str:
+        return "test-token"
+
+    graph = GraphClient(token, "UTC", httpx2.MockTransport(lambda r: httpx2.Response(500)))
+    return ToolDeps(graph=graph, config=config or Config())
 
 
 class EchoIn(BaseModel):

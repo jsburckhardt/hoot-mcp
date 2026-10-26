@@ -233,6 +233,26 @@ class GraphClient:
         body_text: bool = False,
     ) -> list[dict[str, Any]]:
         """Collect up to ``limit`` (<= 100) items from ``value`` across at most ``max_pages``."""
+        items, _ = await self.paginate_page(path, query, limit, max_pages, body_text=body_text)
+        return items
+
+    async def paginate_page(
+        self,
+        path: str,
+        query: Query | None = None,
+        limit: int = MAX_LIMIT,
+        max_pages: int = DEFAULT_MAX_PAGES,
+        *,
+        body_text: bool = False,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Like :meth:`paginate`, also returning ``truncated``.
+
+        ``truncated`` is True when more items may exist beyond those returned: the
+        page held more than ``limit`` items, ``limit`` was reached with an
+        ``@odata.nextLink`` pending, ``max_pages`` was exhausted with a nextLink
+        pending, or a disallowed nextLink stopped paging. Exactly ``limit`` items
+        with no nextLink is NOT truncated.
+        """
         if (
             isinstance(limit, bool)
             or not isinstance(limit, int)
@@ -259,7 +279,7 @@ class GraphClient:
         max_pages: int,
         *,
         body_text: bool,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], bool]:
         items: list[dict[str, Any]] = []
         for _ in range(max_pages):
             page = await self._request(url, params, body_text=body_text)
@@ -267,17 +287,19 @@ class GraphClient:
             if not isinstance(value, list):
                 raise GraphError("graph_error")
             items.extend(v for v in value if isinstance(v, dict))
-            if len(items) >= limit:
-                return items[:limit]
             next_link = page.get("@odata.nextLink")
+            if len(items) > limit:
+                return items[:limit], True
+            if len(items) == limit:
+                return items, next_link is not None
             if next_link is None:
-                break
+                return items, False
             if not is_allowed_next_link(next_link):
                 _log.warning("ignoring disallowed @odata.nextLink")
-                break
+                return items, True
             url = next_link
             params = None  # nextLink already carries the query
-        return items
+        return items, True  # max_pages exhausted with a nextLink pending
 
 
 def _params(query: Query | None) -> dict[str, str] | None:
