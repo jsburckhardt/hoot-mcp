@@ -6,4 +6,7 @@ Status is derived from the linked issue/PR state; the column is advisory.
 |---|---|---|---|
 | [20261026-scaffold](20261026-scaffold/) | #1 | Scaffold repo | Done |
 | [20261026-runtime-architecture](20261026-runtime-architecture/) | #2 | Runtime ADRs and core-components | Done |
-| [20261026-agents-llms](20261026-agents-llms/) | #15 | AGENTS.md and llms.txt | In review |
+| [20261026-agents-llms](20261026-agents-llms/) | #15 | AGENTS.md and llms.txt | Done |
+| [20261026-config](20261026-config/) | #3 | Config | In review |
+| [20261026-graph-client](20261026-graph-client/) | #4 | Graph client | In review |
+| [20261026-sanitiser](20261026-sanitiser/) | #5 | Sanitiser | In review |
