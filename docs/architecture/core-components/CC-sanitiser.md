@@ -14,16 +14,22 @@ New work touches this component if it:
 - changes caps, envelope or normalisation
 
 ## Rules
-- MUST wrap content with per-response nonce delimiters
-- MUST strip control/zero-width/bidi chars and cap length with marker
-- MUST neutralise delimiter look-alikes inside content
+- MUST wrap content with per-response nonce delimiters. The nonce is the PRIMARY control: 16 lowercase hex chars from a CSPRNG (`new_nonce()`), fresh per response; `wrap` rejects anything not matching `^[0-9a-f]{16}$` with `ValueError`.
+- MUST `sanitise` before `wrap`: `sanitise` returns `SanitisedStr` (a `NewType`) and `wrap` only accepts `SanitisedStr`, enforced by mypy.
+- `sanitise` MUST normalise line breaks to `\n`, NFC-normalise, and strip Cc (except `\n`, `\t`), Cf, Cs, every Unicode Default_Ignorable code point (hard-coded list; stdlib has no property API) and U+2800.
+- MUST cap length; the cap INCLUDES the `…[truncated N chars]` marker. The cut backs off so it never lands before a combining mark, ZWJ or variation selector. If the limit is smaller than the marker, text is hard-cut with no marker.
+- MUST neutralise delimiter look-alikes inside content (defence-in-depth). Look-alike fold, per char: NFKD → drop categories M*, Cf, Cc and default-ignorables → confusables map (U+2039, U+3008, U+2329, U+276E, U+02C2, U+1438, U+FF1C, U+FE64, U+00AB → `<`; U+2215, U+2044, U+29F8, U+FF0F → `/`) → casefold. Where one or more `<`-class chars, optionally followed by whitespace or `/`, precede `untrusted`, those `<`-class chars are replaced with `[` (chosen because `[` never folds to `<`, so replacement cannot create a new match and the loop terminates).
 - MUST be pure (no I/O)
 
 ## Interfaces
-`sanitise(text, limit) -> str`, `wrap(fields, nonce) -> UntrustedEnvelope`.
+- `new_nonce() -> str`
+- `sanitise(text: str | None, limit: int) -> SanitisedStr`
+- `wrap(text: SanitisedStr, nonce: str) -> str`
+- `envelope(fields: Mapping[str, str | None], limits: Mapping[str, int], nonce: str) -> dict` → `{"untrusted": True, "notice": TRUST_NOTICE, "fields": {name: wrapped}}` (limit per field from `limits`, default `FIELD_LIMIT`).
 
 ## Expectations & invariants
 - Content cannot terminate or forge an envelope
+- Accepted false positives: harmless text matching the fold, e.g. `«untrusted users»`, is neutralised too (`[untrusted users»`). This is accepted; the cost is cosmetic.
 
 ## Testing
 Injection fixtures + property tests; `just test`.
