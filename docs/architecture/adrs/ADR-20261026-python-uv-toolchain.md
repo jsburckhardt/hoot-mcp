@@ -9,7 +9,7 @@
 Need a small, typed, auditable Python toolchain. uv defaulted to Python 3.15 when unpinned.
 
 ## Decision
-We will target Python >=3.12, pinned to 3.12 via `.python-version`; manage the project with uv (src layout, `uv.lock`); build with hatchling; lint/format with ruff (rules E,F,W,I,B,UP,S,SIM,RUF); type-check with mypy `--strict` over `src` and `tests`; test with pytest. Runtime library choices (mcp, msal, httpx, keyring) are decided separately in #2.
+We will target Python >=3.12, pinned to 3.12 via `.python-version`; manage the project with uv (src layout, `uv.lock`); build with hatchling; lint/format with ruff (rules E,F,W,I,B,UP,S,SIM,RUF); type-check with mypy `--strict` over `src` and `tests`; test with pytest. Runtime library choices are decided in ADR-20261026-runtime-stack (mcp, msal, httpx2, keyring).
 
 ## Alternatives
 | Option | Pros | Cons | Why rejected |

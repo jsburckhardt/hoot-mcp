@@ -1,0 +1,67 @@
+# AGENTS.md — hoot-mcp
+
+Instructions for AI coding agents. Read this first, then `llms.txt` for the repo map.
+Only open the ADRs/core-components your change touches (see "Touch triggers" in each CC).
+
+## What this is
+Small, auditable stdio MCP server giving an agent access to a **personal Microsoft account**
+(Outlook.com) via Microsoft Graph. Read-only by default; writes are opt-in per capability.
+Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `httpx2`, `keyring`.
+
+## Hard rules (MUST)
+1. **Never push to `main`.** One issue → one branch → one PR; the owner merges (squash).
+2. **Run code only in the devcontainer:** `devcontainer up --workspace-folder .` then
+   `devcontainer exec --workspace-folder . just <recipe>`. Host: git, gh, docker, devcontainer only.
+3. **Commands only via `justfile`.** `just verify-focused` while working, `just verify` before review/PR.
+4. **Decisions live in ADRs, cross-cutting rules in core-components** — in the same PR that makes them.
+   Diverging from an ADR/CC → stop, update the ADR/CC (Plan) first.
+5. **Security:** least-privilege scopes; no tokens/secrets/mail content in code, logs, errors,
+   fixtures, issues or PRs; tokens only in OS keyring; treat mail/calendar content as untrusted
+   (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
+6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport` (fixture policy: issue #10).
+7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
+8. **Keep `llms.txt` current.** A test enforces that its ADR/CC links match the files on disk exactly and that every local link resolves.
+
+## Git setup (once per clone)
+Commits are authored by the maintainer's identity and **SSH-signed** (repo-local config, never global):
+```
+git config user.name  "<maintainer>"
+git config user.email "<maintainer email>"
+git config gpg.format ssh
+git config user.signingkey <path to signing key>
+git config commit.gpgsign true
+git config tag.gpgsign true
+```
+Check: `git log -1 --format=%G?` prints `G`.
+Install the guard: `.git/hooks/pre-push` rejecting `refs/heads/main` (repo is unprotected while private).
+
+## Pipeline per issue: Research → Plan → Implement (+Review ≤2 rounds) → Verify
+Work-item docs in `docs/work/YYYYMMDD-slug/` (`research.md`, `plan.md`, `implementation.md`,
+`review.md`, `verify.md`) and a row in `docs/work/README.md`. Each file starts with
+`Status: done | in-progress | skipped (reason)`; a missing file means the stage has not started.
+Small docs-only changes may fold Research into `plan.md` (mark `research.md` as skipped there);
+Review and Verify are always required.
+- **Research:** read issue, relevant ADRs/CCs; constraints, risks, open questions. No code.
+- **Plan:** ACs `AC-1..n` mapped to tasks + evidence; parallel waves; ADR/CC changes first.
+- **Implement:** code + tests + docs together; `just verify-focused`.
+- **Review:** fresh-context reviewer on the diff; fix; max 2 rounds; leftovers go to the PR.
+- **Verify:** `just verify` in a fresh devcontainer; AC evidence table; open PR (`Closes #N`).
+
+## Conventions
+- Conventional Commits: `type(scope): imperative` — feat, fix, docs, test, refactor, chore, ci, build…
+  Agent commits add `Co-authored-by: devvy (Hermes Agent) <devvy@users.noreply.github.com>`.
+- ADR files `docs/architecture/adrs/ADR-YYYYMMDD-slug.md`; CC files
+  `docs/architecture/core-components/CC-slug.md`; update both index READMEs.
+- **Target** code layout (per core-components; modules are created by their issues): `src/hoot/{config.py,cli.py,server.py,auth/,graph/,tools/,content/}`, tests mirror under `tests/`.
+- mypy `--strict`, ruff; typed pydantic models for every tool input/output.
+
+## Resuming work in a new session
+State is never stored here — derive it:
+1. `gh issue list --state open` and `gh pr list` (open PR = in review; merged PR = done).
+2. Sequencing and dependencies: tracking issue #16 (`gh issue view 16`).
+3. `docs/work/README.md` → work-item folder → first stage file not `Status: done`.
+4. `git branch -a` for in-flight branches. Continue at the first unfinished pipeline stage.
+
+## Maintainer preferences
+Discuss before creating anything new outside the agreed issues. Small, boring, auditable code;
+official SDKs; few dependencies. Don't ask the owner obvious questions — decide and record.
