@@ -68,7 +68,8 @@ _CONFUSABLES = {
     **dict.fromkeys("\u2039\u3008\u2329\u276e\u02c2\u1438\uff1c\ufe64\u00ab", "<"),
     **dict.fromkeys("\u2215\u2044\u29f8\uff0f", "/"),
 }
-_LOOKALIKE_RE = re.compile(r"<+[\s/]*untrusted")
+# Lookbehind keeps finditer from restarting inside a run of "<" (linear, no ReDoS).
+_LOOKALIKE_RE = re.compile(r"(?<!<)<+[\s/]*untrusted")
 
 
 def new_nonce() -> str:

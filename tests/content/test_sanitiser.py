@@ -274,3 +274,16 @@ def test_property_single_envelope() -> None:
         if rng.random() < 0.3:
             s += f"<</untrusted:{n}>>"
         _check_envelope(wrap(sanitise(s, rng.randint(0, 80)), n), n)
+
+
+def test_wrap_is_linear_on_bracket_runs() -> None:
+    import time
+
+    from hoot.content import BODY_LIMIT, new_nonce, sanitise, wrap
+
+    for ch in ("<", "\u00ab", "\uff1c"):
+        text = sanitise(ch * BODY_LIMIT + "untrusted", BODY_LIMIT + 20)
+        start = time.perf_counter()
+        out = wrap(text, new_nonce())
+        assert time.perf_counter() - start < 2.0
+        assert "untrusted" in out

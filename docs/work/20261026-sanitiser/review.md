@@ -10,3 +10,5 @@ Hardening applied per review (commit `fix(content): harden sanitiser per review`
 - Independent test oracle (L/N/P/S/Z filter, separate confusables table), 5000 seeded iterations.
 - `envelope()` added; CC-sanitiser and ADR amended (nonce = primary control).
 - Verified: format, lint, mypy, 103 tests, build green in devcontainer; `git diff --check` on host.
+
+| R2 | Quadratic regex scan on long `<` runs | Lookbehind `(?<!<)<+…` makes scan linear; regression test on 20k-char runs |
