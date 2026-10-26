@@ -15,24 +15,40 @@ New work touches this component if it:
 
 ## Rules
 - MUST use authority `consumers` and device code flow for login
-- MUST store the cache only in a secure keyring backend; fail closed otherwise
+- MUST store the cache only in an allowlisted keyring backend (exact classes `keyring.backends.SecretService.Keyring`, `keyring.backends.libsecret.Keyring`, `keyring.backends.macOS.Keyring`, or a plain `ChainerBackend` whose members are all allowlisted and non-empty); fail closed otherwise
 - MUST NOT log, print or return token material
 - MUST request exactly the scopes of enabled capabilities
 - MUST NOT start interactive flows from the server
 - MUST run MSAL calls via `asyncio.to_thread` under one lock
 - MUST read granted scopes from MSAL results, never decode tokens
-- MUST time out keyring access (`auth_required` on failure)
+- MUST run keyring calls one at a time on a worker bounded by `keyring_timeout`; while a timed-out call is still running every new call fails fast (`keyring_unavailable`), so no stale write lands after a newer one
+- MUST support exactly one cached account; `login` starts from an empty cache (replaces the previous account)
+- Token refresh is serialised within ONE process only (asyncio lock per loop + keyring busy lock). There is no cross-process file lock: running `hoot login` while a server refreshes, or two servers with the same client id, can lose the last write; re-run `hoot login` if that happens
 - MUST keep `enable_pii_log=False`
 
 ## Interfaces
-`login(config, prompt)`, `logout(config)`, `status(config) -> AuthStatus`, `get_access_token(config) -> str`, `granted_scopes(config) -> frozenset[str]`.
+Package `hoot.auth` (as built in #6):
+- `login(config, prompt: Callable[[str], None]) -> str | None` — device code flow; `prompt` gets only "open «URI» and enter the code «code»"; returns username.
+- `logout(config) -> bool` — deletes keyring entry (service `hoot-mcp`, username = client id); False if none. Consent is not revoked (`CONSENT_URL`).
+- `status(config) -> AuthStatus(username, granted_scopes, expires_at, warnings)` — reads the cache only (no network); scopes and expiry come from the newest AccessToken entry matching the single account's `home_account_id`/`environment`/`realm`. More than one cached account → `auth_required`. Warnings: `HOOT_ALLOW_CALENDAR_WRITE` set but inert in v1; granted scopes exceed enabled ones (links https://account.live.com/consent/Manage).
+- `async get_access_token(config) -> str` — `acquire_token_silent` via `asyncio.to_thread` under one `asyncio.Lock` per event loop; cache written back only if `has_state_changed`. Account selection: exactly one cached account, else `auth_required`.
+- `granted_scopes(config) -> frozenset[str]` — newest matching entry (as `status`), from the token response `scope` as MSAL stores it (AccessToken entry `target`); `https://graph.microsoft.com/` prefix stripped.
+- `request_scopes(config) -> list[str]` — `required_scopes(enabled_capabilities(config))` minus `RESERVED_SCOPES` (`offline_access`, `openid`, `profile`): msal 1.39.0 `_decorate_scope` raises `ValueError` if they are passed and adds them itself. Empty result → `ConfigError` (before any device flow).
+- `is_secure_backend(backend) -> bool` — exact-class allowlist `store.ALLOWED_BACKENDS` (see Rules); everything else is refused, including Windows, subclasses, third-party backends of any priority and `PYTHON_KEYRING_BACKEND` overrides to other classes.
+- `AuthError(code)` with fixed messages, raised `from None`. Codes:
+  - `auth_required` — not signed in, no/several cached accounts, corrupt cache, silent result `None` or error `invalid_grant`/`interaction_required`/`consent_required`.
+  - `auth_failed` — any other MSAL error dict, non-dict result, or MSAL/network exception.
+  - `keyring_unavailable` — keyring timeout, busy (previous call still running) or error, incl. saving after a successful login: "OS keyring is locked or unreachable; unlock it and retry."
+  - `keyring_insecure` — backend not allowlisted.
+  - `login_failed` — device flow not started or not completed.
+- Modules: `core.py` (MSAL), `store.py` (keyring allowlist + bounded single-flight daemon worker), `errors.py`.
 
 ## Expectations & invariants
 - No token bytes ever reach stdout/stderr
 - Insecure keyring backend → error
 
 ## Testing
-Fake MSAL app + in-memory secure keyring backend; `just test`.
+Fake MSAL app (replaces `core._build_app`) + in-memory keyring allowlisted per test; plus a real `msal.PublicClientApplication` with an injected stub `http_client` answering the consumers openid-configuration, instance discovery, devicecode and token endpoints (unhandled requests fail the test). `just test`.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

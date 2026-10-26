@@ -36,3 +36,8 @@ We will:
 ## Related
 - Core-components: CC-auth, CC-config, CC-cli
 - ADRs: ADR-20261026-scope-capability-model
+
+## Amendments
+- 2026-10-26 (#6 review): "secure keyring" is an exact-class allowlist: `keyring.backends.SecretService.Keyring`, `keyring.backends.libsecret.Keyring`, `keyring.backends.macOS.Keyring`, or a plain `ChainerBackend` whose (non-empty) members are all allowlisted. Every other backend — Windows, subclasses, third-party backends of any priority, `PYTHON_KEYRING_BACKEND` overrides to other classes — is refused (`keyring_insecure`).
+- 2026-10-26 (#6 review): a locked, unreachable, timed-out or busy keyring yields the new error code `keyring_unavailable` ("OS keyring is locked or unreachable; unlock it and retry.") instead of `auth_required`. Keyring calls run one at a time; while a timed-out call is still running new calls fail fast, so a stale write cannot land after a newer one.
+- 2026-10-26 (#6 review round 2): token serialisation is **per process** — one `asyncio.Lock` per event loop plus the keyring busy lock. There is no cross-process lock: a concurrent `hoot login` and server refresh, or two server processes, can lose the last cache write; recover with `hoot login`. This narrows the Decision's "single lock" wording.
