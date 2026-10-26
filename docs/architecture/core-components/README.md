@@ -5,5 +5,9 @@
 | [CC-dev-environment](CC-dev-environment.md) | Development environment | `.devcontainer/**`, `justfile`, `.python-version` |
 | [CC-dependencies](CC-dependencies.md) | Dependency management | `pyproject.toml`, `uv.lock`, `.github/dependabot.yml` |
 | [CC-ci](CC-ci.md) | Continuous integration and repo governance | `.github/**` |
-
-Planned (#2): CC-config, CC-auth, CC-graph-client, CC-tool-registry, CC-sanitiser, CC-cli.
+| [CC-config](CC-config.md) | Configuration | `src/hoot/config.py`, `tests/test_config.py` |
+| [CC-auth](CC-auth.md) | Authentication and token storage | `src/hoot/auth/**`, `tests/auth/**` |
+| [CC-graph-client](CC-graph-client.md) | Microsoft Graph client | `src/hoot/graph/**`, `tests/graph/**` |
+| [CC-tool-registry](CC-tool-registry.md) | MCP server and tool registry | `src/hoot/server.py`, `src/hoot/tools/**`, `tests/tools/**` |
+| [CC-sanitiser](CC-sanitiser.md) | Untrusted content sanitiser | `src/hoot/content/**`, `tests/content/**` |
+| [CC-cli](CC-cli.md) | Command-line interface | `src/hoot/cli.py`, `tests/test_cli.py` |
