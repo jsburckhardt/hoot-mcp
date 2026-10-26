@@ -18,3 +18,6 @@ Findings applied (commit `fix(mail): address review round 1`):
 | A10/A11 | Low | Missing tests | Query search+filter rejection, cursor round-trip/rejection, invalid `parent_id` dropped, invalid item id → fixed error, server-level "only `content` carries user text". |
 | extra | — | Calendar needs truncation info | `GraphClient.paginate_page` → `(items, truncated)`; `paginate` unchanged for callers; parametrised tests. |
 | extra (B9) | — | Non-`GraphError` exceptions | Mail `_guard` maps any other exception to the fixed `graph_error` message, logs the type name only. |
+
+## Round 2
+No blockers/majors. Accepted minors (tracked for live testing): cursor not bound to folder/unread_only (only affects caller's own paging); >50 same-timestamp messages may repeat; extreme cursor dates map to graph_error not invalid_input.
