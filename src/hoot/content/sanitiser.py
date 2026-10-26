@@ -13,7 +13,9 @@ import re
 import secrets
 import unicodedata
 from collections.abc import Mapping
-from typing import NewType
+from typing import Literal, NewType
+
+from pydantic import BaseModel, ConfigDict
 
 BODY_LIMIT = 20_000
 FIELD_LIMIT = 1_000
@@ -185,9 +187,17 @@ def wrap(text: SanitisedStr, nonce: str) -> str:
     return f"{_OPEN.format(nonce=nonce)}{body}{_CLOSE.format(nonce=nonce)}"
 
 
-def envelope(
-    fields: Mapping[str, str | None], limits: Mapping[str, int], nonce: str
-) -> dict[str, object]:
+class Envelope(BaseModel):
+    """Typed untrusted-content envelope; tool outputs embed it as a field."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    untrusted: Literal[True]
+    notice: str
+    fields: dict[str, str]
+
+
+def envelope(fields: Mapping[str, str | None], limits: Mapping[str, int], nonce: str) -> Envelope:
     """Build the structured untrusted envelope for a set of content fields.
 
     Each field is sanitised (limit from `limits`, default FIELD_LIMIT) and wrapped.
@@ -196,4 +206,4 @@ def envelope(
         name: wrap(sanitise(value, limits.get(name, FIELD_LIMIT)), nonce)
         for name, value in fields.items()
     }
-    return {"untrusted": True, "notice": TRUST_NOTICE, "fields": wrapped}
+    return Envelope(untrusted=True, notice=TRUST_NOTICE, fields=wrapped)

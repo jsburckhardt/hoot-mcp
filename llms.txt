@@ -50,7 +50,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/auth/](src/hoot/auth/): MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
 - [src/hoot/graph/](src/hoot/graph/): async Graph client, typed Query, validation, errors (CC-graph-client)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
-- Planned: `src/hoot/server.py` + `src/hoot/tools/` (CC-tool-registry, #7)
+- [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
+- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type and capability-gated `CAPABILITIES` registry (CC-tool-registry)
 - [tests/](tests/): pytest, deterministic, no network
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 

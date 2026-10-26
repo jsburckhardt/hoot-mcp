@@ -25,7 +25,7 @@ New work touches this component if it:
 - `new_nonce() -> str`
 - `sanitise(text: str | None, limit: int) -> SanitisedStr`
 - `wrap(text: SanitisedStr, nonce: str) -> str`
-- `envelope(fields: Mapping[str, str | None], limits: Mapping[str, int], nonce: str) -> dict` → `{"untrusted": True, "notice": TRUST_NOTICE, "fields": {name: wrapped}}` (limit per field from `limits`, default `FIELD_LIMIT`).
+- `envelope(fields: Mapping[str, str | None], limits: Mapping[str, int], nonce: str) -> Envelope` → `Envelope(untrusted=True, notice=TRUST_NOTICE, fields={name: wrapped})`; `Envelope` is a frozen pydantic model (`untrusted: Literal[True]`, `notice: str`, `fields: dict[str, str]`, `extra="forbid"`) that tool output models embed as a field (limit per field from `limits`, default `FIELD_LIMIT`).
 
 ## Expectations & invariants
 - Content cannot terminate or forge an envelope

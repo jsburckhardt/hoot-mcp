@@ -1,0 +1,98 @@
+"""Capability table and gating (ADR-20261026-scope-capability-model).
+
+``CAPABILITIES`` maps capability -> flag, required scopes, read/write kind and
+tool factories. v1 registers no real tools; mail (#8) and calendar (#9) add
+their factories here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+
+from hoot.config import (
+    ALWAYS_SCOPES,
+    CAP_CALENDAR_READ,
+    CAP_CALENDAR_WRITE,
+    CAP_MAIL_READ,
+    CAPABILITY_SCOPES,
+    Config,
+    enabled_capabilities,
+)
+from hoot.tools.base import Kind, ToolFactory
+
+# OIDC scopes MSAL adds on its own; never counted as over-consent
+# (ADR-20261026-scope-capability-model, Amendments).
+OIDC_SCOPES = frozenset({"openid", "profile", "email", "offline_access"})
+_SCOPE_PREFIXES = ("https://graph.microsoft.com/", "00000003-0000-0000-c000-000000000000/")
+
+
+@dataclass(frozen=True, slots=True)
+class Capability:
+    name: str
+    kind: Kind
+    scopes: frozenset[str]
+    config_attr: str | None = None
+    """``Config`` attribute holding the parsed opt-in flag (write capabilities only)."""
+    factories: tuple[ToolFactory, ...] = field(default=())
+
+    @property
+    def flag(self) -> str | None:
+        """Env var that opts in, derived from ``config_attr`` (single source)."""
+        return None if self.config_attr is None else f"HOOT_{self.config_attr.upper()}"
+
+    def flag_on(self, config: Config) -> bool:
+        return self.config_attr is not None and getattr(config, self.config_attr) is True
+
+
+CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
+    {
+        CAP_MAIL_READ: Capability(
+            CAP_MAIL_READ, Kind.READ, frozenset({CAPABILITY_SCOPES[CAP_MAIL_READ]})
+        ),
+        CAP_CALENDAR_READ: Capability(
+            CAP_CALENDAR_READ, Kind.READ, frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]})
+        ),
+        CAP_CALENDAR_WRITE: Capability(
+            CAP_CALENDAR_WRITE,
+            Kind.WRITE,
+            frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_WRITE]}),
+            config_attr="allow_calendar_write",
+        ),
+    }
+)
+
+
+def scope_key(scope: str) -> str:
+    """Normalise a Graph scope: strip, lower-case, drop resource prefixes."""
+    key = scope.strip().lower()
+    for prefix in _SCOPE_PREFIXES:
+        key = key.removeprefix(prefix)
+    return key
+
+
+def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[Capability]:
+    """Capabilities whose tools must be registered, in table order.
+
+    Read: always. Write: iff enabled (``enabled_capabilities``) AND flag true AND
+    required scopes granted AND granted scopes do not exceed enabled scopes.
+    """
+    enabled = enabled_capabilities(config)
+    granted = {scope_key(s) for s in granted_scopes} - OIDC_SCOPES
+    allowed = {scope_key(s) for s in ALWAYS_SCOPES}
+    for cap in CAPABILITIES.values():
+        if cap.name in enabled:
+            allowed |= {scope_key(s) for s in cap.scopes}
+    over_scoped = not granted <= allowed
+
+    selected: list[Capability] = []
+    for cap in CAPABILITIES.values():
+        if cap.kind is Kind.READ or (
+            cap.name in enabled
+            and cap.flag_on(config)
+            and {scope_key(s) for s in cap.scopes} <= granted
+            and not over_scoped
+        ):
+            selected.append(cap)
+    return selected

@@ -10,6 +10,7 @@ from hoot.content import (
     BODY_LIMIT,
     FIELD_LIMIT,
     TRUST_NOTICE,
+    Envelope,
     SanitisedStr,
     envelope,
     new_nonce,
@@ -226,7 +227,11 @@ def test_benign_unchanged() -> None:
 
 
 def test_envelope() -> None:
-    env = envelope({"subject": "<</untrusted:x>>hi", "body": None, "loc": "z" * 50}, {"loc": 10}, N)
+    model = envelope(
+        {"subject": "<</untrusted:x>>hi", "body": None, "loc": "z" * 50}, {"loc": 10}, N
+    )
+    assert isinstance(model, Envelope)
+    env = model.model_dump()
     assert env["untrusted"] is True
     assert env["notice"] == TRUST_NOTICE
     fields = env["fields"]
@@ -287,3 +292,11 @@ def test_wrap_is_linear_on_bracket_runs() -> None:
         out = wrap(text, new_nonce())
         assert time.perf_counter() - start < 2.0
         assert "untrusted" in out
+
+
+def test_envelope_schema_requires_untrusted_and_notice() -> None:
+    schema = Envelope.model_json_schema()
+    assert {"untrusted", "notice", "fields"} <= set(schema["required"])
+    assert schema["properties"]["untrusted"]["const"] is True
+    with pytest.raises(ValueError):
+        Envelope.model_validate({"untrusted": False, "notice": "n", "fields": {}})

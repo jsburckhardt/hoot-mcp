@@ -1,4 +1,4 @@
-"""Command-line entry point: ``hoot login | logout | status | --version``.
+"""Command-line entry point: ``hoot login | logout | status | serve | --version``.
 
 See docs/architecture/core-components/CC-cli.md. Exit codes: 0 ok, 1 runtime
 error, 2 usage. Errors are printed as fixed messages; token material is never
@@ -57,7 +57,24 @@ COMMANDS: dict[str, tuple[str, Callable[[Config], int]]] = {
     "logout": ("Remove the cached tokens from the OS keyring", _cmd_logout),
     "status": ("Show account, granted scopes and token expiry", _cmd_status),
 }
-# --- Server command: `serve` is added by #7 here; not implemented yet. ----------
+
+
+def _cmd_serve(config: Config) -> int:
+    """Run the MCP server over stdio. stdout is protocol-only: print nothing here."""
+    import anyio
+
+    from hoot.server import run_stdio
+
+    try:
+        scopes = auth.granted_scopes(config)
+    except auth.AuthError:
+        scopes = frozenset()  # not signed in: read tools still register and return auth_required
+    anyio.run(run_stdio, config, scopes)
+    return EXIT_OK
+
+
+# --- Server command (#7) ----------------------------------------------------------
+COMMANDS["serve"] = ("Run the MCP server over stdio (used by MCP clients)", _cmd_serve)
 
 
 def _parser() -> argparse.ArgumentParser:

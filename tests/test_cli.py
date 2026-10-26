@@ -41,10 +41,6 @@ def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     assert "login" in out and "logout" in out and "status" in out
 
 
-def test_serve_not_available_yet(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["serve"]) == 2
-
-
 def test_login_prompts_on_stderr(
     env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -137,3 +133,41 @@ def test_unexpected_error_is_generic_exit_1(
     assert captured.err.strip() == "hoot: unexpected error"
     assert FAKE_TOKEN not in captured.out + captured.err
     assert "internal detail" not in captured.err
+
+
+def test_serve_runs_stdio_with_granted_scopes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.server
+    from hoot import auth
+    from hoot.cli import main
+
+    seen: dict[str, object] = {}
+
+    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+        seen["scopes"] = scopes
+
+    monkeypatch.setattr(auth, "granted_scopes", lambda config: frozenset({"Mail.Read"}))
+    monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
+    assert main(["serve"]) == 0
+    assert seen["scopes"] == frozenset({"Mail.Read"})
+
+
+def test_serve_without_login_uses_no_scopes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import hoot.server
+    from hoot import auth
+    from hoot.cli import main
+
+    seen: dict[str, object] = {}
+
+    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+        seen["scopes"] = scopes
+
+    def not_signed_in(config: object) -> frozenset[str]:
+        raise auth.AuthError("auth_required")
+
+    monkeypatch.setattr(auth, "granted_scopes", not_signed_in)
+    monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
+    assert main(["serve"]) == 0
+    assert seen["scopes"] == frozenset()
+    assert capsys.readouterr().out == ""
