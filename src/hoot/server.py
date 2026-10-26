@@ -53,6 +53,9 @@ def _redact_root_handlers() -> None:
 
 
 def _forbid_extra_args(server: MCPServer, name: str) -> None:
+    # Uses mcp private API (_tool_manager, fn_metadata) — valid ONLY for the pinned
+    # mcp==2.3.0. Bumping mcp requires re-checking this; tests
+    # (test_unknown_argument_is_rejected, schema contract) fail loudly if it breaks.
     # mcp 2.3.0 derives the input schema from the signature with extra="ignore";
     # re-derive it with extra="forbid" so the published schema has
     # additionalProperties: false and unknown keys are rejected, not dropped.
@@ -73,6 +76,10 @@ def _locked_add_tool(*_args: object, **_kwargs: object) -> NoReturn:
     raise RuntimeError("tool registration is closed after build_server")
 
 
+def _locked_remove_tool(*_args: object, **_kwargs: object) -> NoReturn:
+    raise RuntimeError("tool set is fixed after build_server")
+
+
 def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps = None) -> MCPServer:
     """Build the server with the fixed, capability-gated tool set; then lock it."""
     server = MCPServer(name=SERVER_NAME)
@@ -91,6 +98,7 @@ def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps = No
                 )
                 _forbid_extra_args(server, spec.name)
     server.add_tool = _locked_add_tool  # type: ignore[method-assign]
+    server.remove_tool = _locked_remove_tool  # type: ignore[method-assign]
     _log.info("registered %d tools", len(names))
     return server
 
@@ -101,7 +109,7 @@ async def run_stdio(config: Config, granted_scopes: frozenset[str], deps: Deps =
     await build_server(config, granted_scopes, deps).run_stdio_async()
 
 
-if __name__ == "__main__":  # pragma: no cover - thin test entry; production is `hoot serve` (#6)
+if __name__ == "__main__":  # pragma: no cover - thin test entry; production is `hoot serve`
     import anyio
 
     from hoot.config import load_config

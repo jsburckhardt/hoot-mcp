@@ -60,7 +60,11 @@ class ToolSpec[I: BaseModel, O: BaseModel]:
                 field_name,
                 inspect.Parameter.KEYWORD_ONLY,
                 annotation=field.annotation,
-                default=inspect.Parameter.empty if field.is_required() else field.default,
+                default=(
+                    inspect.Parameter.empty
+                    if field.is_required()
+                    else field.get_default(call_default_factory=True)
+                ),
             )
             for field_name, field in model.model_fields.items()
         ]

@@ -32,7 +32,8 @@ New work touches this component if it:
   `additionalProperties: false`; unknown keys are rejected). Afterwards `server.add_tool` raises `RuntimeError`.
 - `hoot.server.run_stdio(config, granted_scopes, deps=None)` — `setup_logging(config.log_level)` first, then
   `run_stdio_async()`. `python -m hoot.server` is a thin **test-only** entry (no granted scopes). The production
-  entry is `hoot serve` (CLI, issue #6); it will be wired to `run_stdio` after #6 merges.
+  entry is `hoot serve` (CLI): it reads granted scopes from auth (none when signed out; a missing
+  `HOOT_CLIENT_ID` is a configuration error) and calls `run_stdio`.
 - `hoot.tools.ToolSpec(name, description, input_model, output_model, handler, capability, kind: Kind, content=False)`
   — pydantic in/out models; `handler: async (input_model) -> output_model`. `as_function()` exposes input fields as
   top-level keyword parameters so MCP input/output JSON schemas come from the models.

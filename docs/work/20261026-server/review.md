@@ -15,3 +15,6 @@ Findings applied (commit `fix(server): address review round 1`):
 10. `select_capabilities(config, granted_scopes)` iterates the table only; `flag` derived from `config_attr`.
 11. `python -m hoot.server` documented as test-only; `hoot serve` (#6) is production.
 12. CC-tool-registry, CC-sanitiser, ADR Amendment, llms.txt updated.
+
+## Round 2
+No blockers/majors. Applied optional hardening: pin-assumption comment on private mcp API use; `remove_tool` also locked after build; `as_function` uses `get_default(call_default_factory=True)`. `hoot serve` wired in CLI (reads granted scopes; none when signed out).
