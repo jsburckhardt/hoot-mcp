@@ -16,3 +16,8 @@ Status: done
 | 10 | Empty request scopes | `request_scopes` raises `ConfigError` before the device flow (tested). |
 | 11 | No test against real MSAL | Real `msal.PublicClientApplication` with stub `http_client` (openid-configuration, instance discovery, devicecode, token endpoints): reserved-scope `ValueError`, device flow login, silent from cache, refresh write-back, `invalid_grant` → `auth_required`, multiple accounts, status/granted scopes from real cache; unhandled requests fail the test; sockets blocked. |
 | 12 | Docs | CC-auth Interfaces/Rules/Testing, CC-cli errors, ADR Amendments. |
+
+## Round 2
+| # | Finding | Resolution |
+|---|---|---|
+| R2-1 | ADR Decision promised cross-call serialisation beyond what code does | ADR amendment: per-process lock, cross-process limitation documented |
