@@ -20,6 +20,7 @@ from hoot.config import (
     enabled_capabilities,
 )
 from hoot.tools.base import Kind, ToolFactory
+from hoot.tools.calendar import calendar_tools
 from hoot.tools.mail import mail_tools
 
 # OIDC scopes MSAL adds on its own; never counted as over-consent
@@ -55,7 +56,10 @@ CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
             factories=(mail_tools,),
         ),
         CAP_CALENDAR_READ: Capability(
-            CAP_CALENDAR_READ, Kind.READ, frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]})
+            CAP_CALENDAR_READ,
+            Kind.READ,
+            frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]}),
+            factories=(calendar_tools,),
         ),
         CAP_CALENDAR_WRITE: Capability(
             CAP_CALENDAR_WRITE,

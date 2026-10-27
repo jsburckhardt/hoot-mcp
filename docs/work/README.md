@@ -13,3 +13,4 @@ Status is derived from the linked issue/PR state; the column is advisory.
 | [20261026-module-map](20261026-module-map/) | #21 | Module map sync | In review |
 | [20261026-server](20261026-server/) | #7 | stdio server and tool registry | In review |
 | [20261026-mail](20261026-mail/) | #8 | Read-only mail tools | In progress |
+| [20261026-calendar](20261026-calendar/) | #9 | Read-only calendar tools | In progress |

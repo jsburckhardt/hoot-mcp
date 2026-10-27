@@ -1,0 +1,66 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/calendarView(id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview)",
+  "value": [
+    {
+      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw1==\"",
+      "id": "AAMkAGI2TG93AAA1=",
+      "subject": "Weekly sync",
+      "bodyPreview": "Agenda: status updates.",
+      "start": {
+        "dateTime": "2026-10-27T09:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "end": {
+        "dateTime": "2026-10-27T09:30:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "busy",
+      "type": "occurrence",
+      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "location": {
+        "displayName": "Conf Room Baker",
+        "locationType": "default",
+        "uniqueIdType": "unknown"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "Alex Wilber",
+          "address": "alexw@contoso.com"
+        }
+      }
+    },
+    {
+      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw2==\"",
+      "id": "AAMkAGI2TG93AAA2=",
+      "subject": "Dentist",
+      "bodyPreview": "Bring insurance card.",
+      "start": {
+        "dateTime": "2026-10-28T14:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "end": {
+        "dateTime": "2026-10-28T15:00:00.0000000",
+        "timeZone": "Australia/Sydney"
+      },
+      "isAllDay": false,
+      "isCancelled": false,
+      "showAs": "busy",
+      "type": "singleInstance",
+      "seriesMasterId": null,
+      "location": {
+        "displayName": "Contoso Dental",
+        "locationType": "default",
+        "uniqueIdType": "unknown"
+      },
+      "organizer": {
+        "emailAddress": {
+          "name": "Megan Bowen",
+          "address": "meganb@contoso.com"
+        }
+      }
+    }
+  ],
+  "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?startDateTime=2026-10-26T00%3A00%3A00%2B11%3A00&endDateTime=2026-11-09T00%3A00%3A00%2B11%3A00&%24top=2&%24skip=2"
+}

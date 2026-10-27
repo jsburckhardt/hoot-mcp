@@ -80,6 +80,7 @@ def install(
     """Monkeypatch the module-level capability table (and optionally enabled set)."""
     table: dict[str, Capability] = dict(CAPABILITIES)
     table[CAP_MAIL_READ] = replace(table[CAP_MAIL_READ], factories=(lambda _d: list(reads),))
+    table[CAP_CALENDAR_READ] = replace(table[CAP_CALENDAR_READ], factories=())
     table[CAP_CALENDAR_WRITE] = replace(
         table[CAP_CALENDAR_WRITE], factories=(lambda _d: list(writes),)
     )

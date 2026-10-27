@@ -86,6 +86,38 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
   from_name, from_address, to, cc, body` (body capped at `BODY_LIMIT`); `has_attachments` only, no attachment data.
 - `search_messages(query, limit=20)` → `/me/messages?$search="…"` (no `$filter`/`$orderby`; relevance order).
 
+## Calendar tools (`calendar.read`, #9)
+`hoot.tools.calendar.calendar_tools(deps)` — factory; `require_deps(deps)` (anything but `ToolDeps` → `TypeError`).
+All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
+- `list_events(start, end, limit=25 ≤100)` → `GET /me/calendarView?startDateTime&endDateTime&$top=50&$orderby=start/dateTime
+  &$select=id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview`,
+  following `@odata.nextLink` (≤5 pages) via `GraphClient.paginate_page`; `truncated` = its flag (more events exist).
+  Collected items are stable-sorted client-side by parsed `start.dateTime` (safety net; unparseable last).
+  Recurring series come back as `occurrence`/`exception` items.
+- `get_event(id)` → `GET /me/events/{validate_id(id)}?$select=…,attendees,body,onlineMeeting` with
+  `Prefer: outlook.body-content-type="text"`; body capped at `BODY_LIMIT`.
+- `search_events(query, start, end, limit)` — Graph has no `$search`/`$filter contains` for events, so it reads the
+  calendarView of the range (≤366 days) and filters **client-side** on **subject, location displayName and
+  bodyPreview only** (not attendees, organizer or full body). Matching: NFC, format (Cf) chars removed, casefold, on
+  both query and fields. Scans at most 100 occurrences (2 pages of 50, earliest first): `scanned` = count,
+  `scan_capped` = `paginate_page` truncation (100 items + nextLink pending → true; exactly 100 and no nextLink →
+  false), `scanned_until` = normalised local start of the last scanned occurrence when capped (continue from there),
+  else null; `truncated` = more matches than `limit`.
+- Ranges: ISO 8601 date-time or date (date → local midnight). Naive values get `HOOT_TIMEZONE`: non-existent local
+  times (DST gap; detected by UTC round-trip) → `invalid_input`; ambiguous times (DST overlap) use `fold=0` (the earlier,
+  pre-transition offset). `validate_range` (tz-aware, start<end, ≤366 days) runs before any request. Responses use
+  `Prefer: outlook.timezone="<HOOT_TIMEZONE>"`. All-day events are floating dates that Graph matches against the range
+  in that time zone; a `Z` range works but should cover the local day.
+- Output metadata (outside the envelope) is validated with `hoot.tools._meta`: items with malformed `id` are dropped
+  (list/search) or fail with the fixed `graph_error` (get); malformed `series_master_id` → `null`; `start`/`end`
+  `date_time` parsed and re-emitted normalised (naive wall clock, e.g. `2026-10-27T09:00:00`); `time_zone`,
+  `show_as`, `type`, attendee `type`/`response` are short printable strings or `null`. Subject, location,
+  body/bodyPreview, organizer and attendee names/e-mails, join URL go into ONE `content: Envelope` per response (one
+  nonce). Keys: list/search `"<index>.subject|location|body_preview|organizer_name|organizer_email"`; get_event
+  `subject`, `location`, `body`, `organizer_name`, `organizer_email`, `join_url`, `attendees.<index>.name|email`.
+- Errors: `GraphError` → MCP `ToolError` with the fixed `GraphError.message` (+ request-id); any other exception → the
+  fixed `graph_error` message, type name logged only. No Graph bodies.
+
 ## Expectations & invariants
 - Read tools always registered (return `auth_required` when logged out)
 - Write tools absent unless flag AND scope; absent if granted scopes exceed enabled
