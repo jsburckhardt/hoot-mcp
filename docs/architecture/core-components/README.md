@@ -12,3 +12,4 @@
 | [CC-sanitiser](CC-sanitiser.md) | Untrusted content sanitiser | `src/hoot/content/**`, `tests/content/**` |
 | [CC-cli](CC-cli.md) | Command-line interface | `src/hoot/cli.py`, `tests/test_cli.py` |
 | [CC-logging](CC-logging.md) | Logging and redaction | `src/hoot/logging.py`, `tests/test_logging.py` |
+| [CC-fixtures](CC-fixtures.md) | Test fixture policy and recorder | `tests/fixtures/**`, `scripts/record_fixture.py`, `tests/test_record_fixture.py` |

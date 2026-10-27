@@ -20,7 +20,8 @@ Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `
 5. **Security:** least-privilege scopes; no tokens/secrets/mail content in code, logs, errors,
    fixtures, issues or PRs; tokens only in OS keyring; treat mail/calendar content as untrusted
    (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
-6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport` (fixture policy: issue #10).
+6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport`. Fixtures follow CC-fixtures:
+   synthetic, scrubbed via `just record-fixture`, checked by the fixture guard test.
 7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
 8. **Keep `docs/architecture/overview.md` diagrams current** when a PR changes components, trust boundaries or
    the login/serve/tool-call flows (Mermaid; render-check with `docker run --rm -v $PWD:/data minlag/mermaid-cli`).
@@ -54,7 +55,7 @@ Review and Verify are always required.
 ## Live testing (real Microsoft account)
 Inside the devcontainer only: `export HOOT_CLIENT_ID=<owner's app client id>` then `just live login` (device code),
 `just live status`, `just live serve`. Uses an isolated dev keyring (CC-dev-environment); never the host keyring.
-Never commit the client ID, tokens or any real mail/calendar data.
+Never commit the client ID, tokens or any real mail/calendar data; recorded fixtures only via `just record-fixture` (CC-fixtures).
 
 ## Conventions
 - Conventional Commits: `type(scope): imperative` — feat, fix, docs, test, refactor, chore, ci, build…

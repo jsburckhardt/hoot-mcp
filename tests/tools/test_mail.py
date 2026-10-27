@@ -30,8 +30,8 @@ from hoot.tools.mail import (
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "graph" / "mail"
 MAIL_TOOLS = {"list_folders", "list_messages", "get_message", "search_messages"}
 SCOPES = frozenset({"Mail.Read", "offline_access"})
-INBOX_ID = "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeInboxId0000AQ=="
-MSG_ID = "AAMkAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg01AAA="
+INBOX_ID = "FAKEADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeInboxId0000AQ=="
+MSG_ID = "FAKEAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg01AAA="
 
 
 def load(name: str) -> dict[str, Any]:

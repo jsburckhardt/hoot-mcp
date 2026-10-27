@@ -17,7 +17,7 @@ Exact rules live in `scripts/risk.py` (tested in `tests/test_risk.py`); this fil
 |---|---|---|---|
 | **Low** | Only: `docs/work/**`, `docs/architecture/overview.md`, `README.md`, **new** test files/fixtures (not security tests) | None | Agent — only if CI's `risk-tier: low`, gates green, and no box in the escalation checklist is ticked |
 | **Medium** | `src/hoot/tools/{mail,calendar,_meta}.py`, `src/hoot/graph/query.py`, modified/deleted ordinary tests, any unlisted path | Owner approves from the summary + look-here lines | Owner |
-| **High** | All other `src/hoot/**` (incl. new modules, `cli.py`, `auth/`, registry, server, sanitiser, logging, Graph client/validation, config, deps/base), `tests/auth/**`, `tests/content/**`, `conftest.py`/`fakes.py`, injection/leak fixtures, guard tests (`test_llms_txt`, `test_risk`, `test_logging`, `test_no_telemetry`, `test_server`), CC docs, ADRs, `llms.txt`, `AGENTS.md`, `REVIEW.md`, `SECURITY.md`, `.gitignore`, `.python-version`, `pyproject.toml`, `uv.lock`, `justfile`, `scripts/**`, `.github/**`, `.devcontainer/**` | Owner reviews the diff | Owner |
+| **High** | All other `src/hoot/**` (incl. new modules, `cli.py`, `auth/`, registry, server, sanitiser, logging, Graph client/validation, config, deps/base), `tests/auth/**`, `tests/content/**`, `conftest.py`/`fakes.py`, injection/leak fixtures, guard tests (`test_llms_txt`, `test_risk`, `test_logging`, `test_no_telemetry`, `test_server`, `test_record_fixture`), CC docs, ADRs, `llms.txt`, `AGENTS.md`, `REVIEW.md`, `SECURITY.md`, `.gitignore`, `.python-version`, `pyproject.toml`, `uv.lock`, `justfile`, `scripts/**`, `.github/**`, `.devcontainer/**` | Owner reviews the diff | Owner |
 
 Always **high**, regardless of path (classifier enforces; checklist declares):
 - any deletion outside `docs/work/`, mode change, symlink or submodule;
@@ -49,3 +49,4 @@ When review flags the same class twice, fix it at the source (test, lint rule, C
 | URLs/tokens in logs | `RedactionFilter` on all root handlers; quiet HTTP loggers |
 | Status columns going stale | work-index test (no status column) |
 | Review tier self-reported / gamed | `scripts/risk.py` run in CI; `tests/test_risk.py` |
+| Personal data in fixtures (recorded or hand-written) | fixture guard in `tests/test_record_fixture.py` over `tests/fixtures/**/*.json`; recorder scrubs in-process (CC-fixtures) |

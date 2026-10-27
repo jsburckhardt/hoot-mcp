@@ -68,3 +68,7 @@ live *args:
 # Review tier of the current branch from changed paths (REVIEW.md); default base origin/main
 risk base="origin/main":
     uv run --locked python scripts/risk.py {{base}}
+
+# Scrub one Graph JSON payload from stdin into a fixture on stdout (CC-fixtures); never writes files
+record-fixture:
+    @uv run --locked python scripts/record_fixture.py

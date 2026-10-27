@@ -2,17 +2,17 @@
   "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('ada%40example.com')/mailFolders(id,displayName,parentFolderId,childFolderCount,unreadItemCount,totalItemCount)",
   "value": [
     {
-      "id": "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeInboxId0000AQ==",
+      "id": "FAKEADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeInboxId0000AQ==",
       "displayName": "Inbox",
-      "parentFolderId": "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeRootId00000AQ==",
+      "parentFolderId": "FAKEADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeRootId00000AQ==",
       "childFolderCount": 1,
       "unreadItemCount": 3,
       "totalItemCount": 120
     },
     {
-      "id": "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeArchiveId00AQ==",
+      "id": "FAKEADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeArchiveId00AQ==",
       "displayName": "Archive",
-      "parentFolderId": "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeRootId00000AQ==",
+      "parentFolderId": "FAKEADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAADFakeRootId00000AQ==",
       "childFolderCount": 0,
       "unreadItemCount": 0,
       "totalItemCount": 42

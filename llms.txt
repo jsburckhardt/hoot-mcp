@@ -37,6 +37,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [CC-config](docs/architecture/core-components/CC-config.md): Configuration
 - [CC-dependencies](docs/architecture/core-components/CC-dependencies.md): Dependency management
 - [CC-dev-environment](docs/architecture/core-components/CC-dev-environment.md): Development environment
+- [CC-fixtures](docs/architecture/core-components/CC-fixtures.md): Fixture policy (synthetic, scrubbed), recorder script, fixture guard
 - [CC-graph-client](docs/architecture/core-components/CC-graph-client.md): Microsoft Graph client
 - [CC-logging](docs/architecture/core-components/CC-logging.md): Logging and redaction
 - [CC-sanitiser](docs/architecture/core-components/CC-sanitiser.md): Untrusted content sanitiser
@@ -55,7 +56,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
 - [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `calendar.py` (read-only calendar tools) (CC-tool-registry)
-- [tests/](tests/): pytest, deterministic, no network
+- [tests/](tests/): pytest, deterministic, no network; Graph fixtures in [tests/fixtures/](tests/fixtures/) (CC-fixtures)
+- [scripts/record_fixture.py](scripts/record_fixture.py): scrub a live Graph payload (stdin) into a fixture (stdout); `just record-fixture`
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 
 ## Optional
