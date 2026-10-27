@@ -58,3 +58,5 @@ gh release download vX.Y.Z --repo jsburckhardt/hoot-mcp
 sha256sum -c SHA256SUMS
 ```
 Compare the wheel/sdist hashes with those shown on PyPI for the same version — they must match.
+
+> Publish within the workflow-artifact retention window (default 90 days) after the release run; after that the cross-check artifact is gone and publishing fails closed — cut a new patch release instead.

@@ -14,3 +14,6 @@ Findings → resolutions:
 9. Publish permissions top-level → `permissions: {}`; job-level only.
 10. `tests/test_workflows.py`: no `${{` in `run:`, inputs only via `env:`, `contents: write` only in `jobs.release`, publish default `{}`, `id-token` only in publish job, build/release split + merge-base check, tag regex, publish guards.
 11. CC-ci + ADR amendment: signing advisory, "checksum-cross-checked", residual risk, follow-ups (environments, tag rulesets, immutable releases, attestations — unavailable on free private repo).
+
+## Round 2
+No blockers/majors (ancestry check, job split, publish cross-check, permissions, regex, filename checks verified). Minors noted: artifact retention (~90 days) bounds how late a release can be published (fails closed); draft releases report as 'no release' (fails closed).
