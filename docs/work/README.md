@@ -1,17 +1,19 @@
 # Work items
 
-Status is derived from the linked issue/PR state; the column is advisory.
+One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR links
+(open PR = in review, merged PR = done). New rows are added by the PR that creates the folder.
 
-| Folder | Issue | Title | Status |
+| Folder | Title | Issue | PR |
 |---|---|---|---|
-| [20261026-scaffold](20261026-scaffold/) | #1 | Scaffold repo | Done |
-| [20261026-runtime-architecture](20261026-runtime-architecture/) | #2 | Runtime ADRs and core-components | Done |
-| [20261026-agents-llms](20261026-agents-llms/) | #15 | AGENTS.md and llms.txt | Done |
-| [20261026-config](20261026-config/) | #3 | Config | Done |
-| [20261026-graph-client](20261026-graph-client/) | #4 | Graph client | Done |
-| [20261026-sanitiser](20261026-sanitiser/) | #5 | Sanitiser | Done |
-| [20261026-module-map](20261026-module-map/) | #21 | Module map sync | In review |
-| [20261026-server](20261026-server/) | #7 | stdio server and tool registry | In review |
-| [20261026-mail](20261026-mail/) | #8 | Read-only mail tools | In progress |
-| [20261026-calendar](20261026-calendar/) | #9 | Read-only calendar tools | In progress |
-| [20261026-architecture-diagrams](20261026-architecture-diagrams/) | #27 | Architecture diagrams | In review |
+| [20261026-scaffold](20261026-scaffold/) | Scaffold repo | [#1](https://github.com/jsburckhardt/hoot-mcp/issues/1) | [#13](https://github.com/jsburckhardt/hoot-mcp/pull/13) |
+| [20261026-runtime-architecture](20261026-runtime-architecture/) | Runtime ADRs and core-components | [#2](https://github.com/jsburckhardt/hoot-mcp/issues/2) | [#14](https://github.com/jsburckhardt/hoot-mcp/pull/14) |
+| [20261026-agents-llms](20261026-agents-llms/) | AGENTS.md and llms.txt | [#15](https://github.com/jsburckhardt/hoot-mcp/issues/15) | [#17](https://github.com/jsburckhardt/hoot-mcp/pull/17) |
+| [20261026-config](20261026-config/) | Config | [#3](https://github.com/jsburckhardt/hoot-mcp/issues/3) | [#18](https://github.com/jsburckhardt/hoot-mcp/pull/18) |
+| [20261026-graph-client](20261026-graph-client/) | Graph client | [#4](https://github.com/jsburckhardt/hoot-mcp/issues/4) | [#19](https://github.com/jsburckhardt/hoot-mcp/pull/19) |
+| [20261026-sanitiser](20261026-sanitiser/) | Untrusted-content sanitiser | [#5](https://github.com/jsburckhardt/hoot-mcp/issues/5) | [#20](https://github.com/jsburckhardt/hoot-mcp/pull/20) |
+| [20261026-module-map](20261026-module-map/) | Module map sync | [#21](https://github.com/jsburckhardt/hoot-mcp/issues/21) | [#22](https://github.com/jsburckhardt/hoot-mcp/pull/22) |
+| [20261026-auth](20261026-auth/) | Auth and keyring | [#6](https://github.com/jsburckhardt/hoot-mcp/issues/6) | [#23](https://github.com/jsburckhardt/hoot-mcp/pull/23) |
+| [20261026-server](20261026-server/) | stdio server and tool registry | [#7](https://github.com/jsburckhardt/hoot-mcp/issues/7) | [#24](https://github.com/jsburckhardt/hoot-mcp/pull/24) |
+| [20261026-mail](20261026-mail/) | Read-only mail tools | [#8](https://github.com/jsburckhardt/hoot-mcp/issues/8) | [#25](https://github.com/jsburckhardt/hoot-mcp/pull/25) |
+| [20261026-calendar](20261026-calendar/) | Read-only calendar tools | [#9](https://github.com/jsburckhardt/hoot-mcp/issues/9) | [#26](https://github.com/jsburckhardt/hoot-mcp/pull/26) |
+| [20261026-architecture-diagrams](20261026-architecture-diagrams/) | Architecture diagrams | [#27](https://github.com/jsburckhardt/hoot-mcp/issues/27) | [#28](https://github.com/jsburckhardt/hoot-mcp/pull/28) |
