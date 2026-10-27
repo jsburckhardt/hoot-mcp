@@ -1,7 +1,8 @@
 # AGENTS.md — hoot-mcp
 
 Instructions for AI coding agents. Read this first, then `llms.txt` for the repo map and
-`docs/architecture/overview.md` for the component and sequence diagrams.
+`docs/architecture/overview.md` for the component and sequence diagrams, and
+`docs/threat-model.md` before changing anything security-relevant (keep it current).
 Only open the ADRs/core-components your change touches (see "Touch triggers" in each CC).
 
 ## What this is

@@ -7,7 +7,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 ## Start here
 - [AGENTS.md](AGENTS.md): agent rules, pipeline, conventions, resume procedure
 - [docs/architecture/overview.md](docs/architecture/overview.md): component diagram, trust boundaries, sequence flows (login, serve/gating, tool call)
-- [README.md](README.md): user-facing overview
+- [README.md](README.md): user-facing overview, install, setup, configuration, troubleshooting
+- [docs/threat-model.md](docs/threat-model.md): assets, actors, threats → mitigations → residual risk
 - [justfile](justfile): the only command surface (`just verify`, `just risk`)
 - [REVIEW.md](REVIEW.md): risk tiers, who approves/merges, recurring-finding checks
 
