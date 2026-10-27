@@ -126,7 +126,48 @@ mcp_servers:
       HOOT_CLIENT_ID: "<your-client-id>"
       HOOT_TIMEZONE: "Europe/London"                            # your IANA time zone
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"  # Linux: your $DBUS_SESSION_BUS_ADDRESS (`id -u` = <your-uid>)
+    tools:
+      include:   # explicit allowlist: a future write-capable release can't be enabled implicitly
+        - list_folders
+        - list_messages
+        - get_message
+        - search_messages
+        - list_events
+        - get_event
+        - search_events
+      prompts: false
+      resources: false
 ```
+
+Restart Hermes (or run `/reload-mcp`) to pick up the server.
+
+**GitHub Copilot CLI** — add to `~/.copilot/mcp-config.json` (user level) or a project `.mcp.json`
+(format per the [Copilot CLI MCP docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)),
+or interactively with `/mcp add` inside `copilot`. List the read-only tools explicitly rather than `"*"`,
+so a future write-capable release can't be enabled implicitly:
+
+```json
+{
+  "mcpServers": {
+    "hoot": {
+      "type": "local",
+      "command": "hoot",
+      "args": ["serve"],
+      "env": {
+        "HOOT_CLIENT_ID": "<your-client-id>",
+        "HOOT_TIMEZONE": "Europe/London",
+        "DBUS_SESSION_BUS_ADDRESS": "${DBUS_SESSION_BUS_ADDRESS}"
+      },
+      "tools": [
+        "list_folders", "list_messages", "get_message", "search_messages",
+        "list_events", "get_event", "search_events"
+      ]
+    }
+  }
+}
+```
+
+Copilot CLI expands `${VAR}` in `env`, so the keyring bus address can come from your shell.
 
 **Other stdio clients** (Claude Desktop-style `mcpServers` JSON):
 
