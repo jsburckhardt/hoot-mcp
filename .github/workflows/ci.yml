@@ -20,13 +20,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history so `just risk` can find the merge-base with the PR base
-      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
+          fetch-depth: 0 # full history so the classifier can find the merge-base with the PR base
+      # Authoritative review tier (REVIEW.md). Runs the classifier FROM THE BASE BRANCH on the
+      # runner (stdlib python, outside the PR-controlled devcontainer), so a PR cannot change
+      # how it is classified. No classifier on the base yet → high.
+      - name: Review tier
+        if: github.event_name == 'pull_request'
         env:
-          RISK_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          RISK_BASE: origin/${{ github.base_ref }}
+        run: |
+          if git show "$RISK_BASE:scripts/risk.py" > "$RUNNER_TEMP/risk.py" 2>/dev/null; then
+            python3 "$RUNNER_TEMP/risk.py" "$RISK_BASE" | tee "$RUNNER_TEMP/tier.txt"
+          else
+            echo "risk-tier: high  (no classifier on base branch)" | tee "$RUNNER_TEMP/tier.txt"
+          fi
+          cat "$RUNNER_TEMP/tier.txt" >> "$GITHUB_STEP_SUMMARY"
+      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
         with:
           push: never
-          env: |
-            RISK_BASE
-          # On PRs, the authoritative review tier (REVIEW.md) is computed here, not self-reported.
-          runCmd: just verify && if [ -n "$RISK_BASE" ]; then just risk "$RISK_BASE"; fi
+          runCmd: just verify

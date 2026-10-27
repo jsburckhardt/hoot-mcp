@@ -12,3 +12,6 @@ Status: done
 8. No backstop → CI computes and logs the tier; agent merges only on CI `low`; CODEOWNERS deferred to public (no enforcement on free private repo) — recorded.
 9. Template gaps → escalation checklist, look-here required for all tiers, merge rationale field.
 10. Reactive rollback → weekly owner sample of agent-merged PRs + digest lists added tests.
+
+## Round 2
+1 major: CI ran the PR's own classifier (`just risk` → PR's justfile/scripts), so a PR could rewrite it and report low → CI now runs `scripts/risk.py` from the base branch with the runner's python, outside the devcontainer; missing classifier on base → high.

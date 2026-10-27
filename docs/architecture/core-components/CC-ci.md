@@ -15,7 +15,7 @@ New work touches this component if it:
 - changes merge/branch policy
 
 ## Rules
-- MUST compute the review tier in CI (`just risk origin/<base>`) and follow REVIEW.md for who approves/merges;
+- MUST compute the review tier in CI from the BASE branch's `scripts/risk.py` on the runner (never the PR's copy) and follow REVIEW.md for who approves/merges;
   agents merge only when CI says `risk-tier: low` and the escalation checklist is clear
 - MUST keep `actions/checkout` `fetch-depth: 0` (the classifier needs the merge-base)
 - MUST keep the PR template sections (tier, look-here, testing, revert)

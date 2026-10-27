@@ -11,8 +11,9 @@ verification and fresh-context review already ran on every change. Inspired by
 https://claude.dev/blog/solving-code-review-at-anthropic/.
 
 ## Decision
-We will review by risk tier, defined in `REVIEW.md` and computed by `scripts/risk.py`, which CI runs against the
-PR base (`risk-tier: …` in the `ci / verify` log) — the authoritative tier is never self-reported. The change sets
+We will review by risk tier, defined in `REVIEW.md` and computed by `scripts/risk.py`, which CI runs **from the
+base branch** on the runner, outside the PR-controlled devcontainer (`risk-tier: …` in the job summary) — a PR
+cannot alter its own classification, and the tier is never self-reported. The change sets
 the tier, not the author; highest wins; fail-safe defaults:
 - **Low** (only `docs/work/**`, `docs/architecture/overview.md`, `README.md`, newly added non-security tests/fixtures):
   the agent may merge after all gates pass and CI says `low`, and reports it in the next status digest.

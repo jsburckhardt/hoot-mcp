@@ -1,8 +1,9 @@
 # REVIEW.md — how changes are reviewed
 
 Goal: the least human time per change without more reverts. The **change sets the tier, not the
-author**. The authoritative tier is computed by CI (`just risk origin/<base>` in the `ci / verify`
-job log, `risk-tier: …`), never self-reported. Any reviewer can raise a tier; nobody lowers it.
+author**. The authoritative tier is computed by CI's **Review tier** step (job summary, `risk-tier: …`),
+which runs the classifier **from the base branch** on the runner — a PR cannot change how it is classified —
+and is never self-reported. `just risk` is the local preview. Any reviewer can raise a tier; nobody lowers it.
 Exact rules live in `scripts/risk.py` (tested in `tests/test_risk.py`); this file explains them.
 
 ## Gates every PR passes (all tiers)
