@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project are documented here.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-10-27
+
+### Added
+- stdio MCP server (`hoot serve`) for a personal Microsoft account via Microsoft Graph.
+- Device-code login (`hoot login`, `hoot status`, `hoot logout`) with MSAL; tokens stored only in the OS keyring.
+- Read-only mail and calendar tools with typed pydantic inputs/outputs and typed OData queries (no raw passthrough).
+- Opt-in write capabilities: registered only when `HOOT_ALLOW_<CAP>=true` **and** the scope is consented.
+- Sanitiser: mail/calendar content returned inside an untrusted-content envelope.
+- Release pipeline: tagged builds attach sdist, wheel, hash-pinned `requirements.lock` and `SHA256SUMS`
+  to a GitHub Release; PyPI publishing via trusted publishing (OIDC), triggered manually by the owner.
+
+### Security
+- Least-privilege Graph scopes; read-only by default.
+- No secrets, tokens or mail content in logs or errors (redaction filter, quiet HTTP loggers).
+- No telemetry: no OpenTelemetry SDK or exporter is installed (guarded by a test).
+- All dependencies and CI actions pinned (exact versions, `uv.lock`, actions by full commit SHA).
+
+[Unreleased]: https://github.com/jsburckhardt/hoot-mcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jsburckhardt/hoot-mcp/releases/tag/v0.1.0

@@ -26,6 +26,15 @@ We will:
 - Negative / trade-offs: Release requires PyPI trusted publisher setup by owner.
 - Follow-ups: #12 release workflow; #7 telemetry test.
 
+## Amendments
+- **2026-10-27 (#12):** The repo is private on a free plan, so GitHub environments with required reviewers are
+  unavailable. The human gate is instead a separate **manually-triggered** `publish-pypi.yml`
+  (`workflow_dispatch`, input `tag`), runnable only by users with write access. Tag pushes run `release.yml`,
+  which builds in the devcontainer and attaches sdist, wheel, `requirements.lock` and `SHA256SUMS` to a GitHub
+  Release (job-scoped `contents: write`). `publish-pypi.yml` (`id-token: write`, `contents: read`) refuses
+  unless the tag is a published release, downloads **those assets** and verifies `SHA256SUMS` before publishing,
+  so PyPI receives the exact verified bytes rather than a rebuild. Procedure: `docs/release.md`.
+
 ## Related
 - Core-components: CC-ci, CC-dependencies
 - ADRs: ADR-20261026-supply-chain-pinning
