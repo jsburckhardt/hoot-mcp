@@ -50,6 +50,11 @@ Review and Verify are always required.
 - **Review:** fresh-context reviewer on the diff; fix; max 2 rounds; leftovers go to the PR.
 - **Verify:** `just verify` in a fresh devcontainer; AC evidence table; open PR (`Closes #N`).
 
+## Live testing (real Microsoft account)
+Inside the devcontainer only: `export HOOT_CLIENT_ID=<owner's app client id>` then `just live login` (device code),
+`just live status`, `just live serve`. Uses an isolated dev keyring (CC-dev-environment); never the host keyring.
+Never commit the client ID, tokens or any real mail/calendar data.
+
 ## Conventions
 - Conventional Commits: `type(scope): imperative` — feat, fix, docs, test, refactor, chore, ci, build…
   Agent commits add `Co-authored-by: devvy (Hermes Agent) <devvy@users.noreply.github.com>`.

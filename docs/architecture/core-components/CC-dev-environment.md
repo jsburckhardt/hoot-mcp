@@ -24,6 +24,12 @@ New work touches this component if it:
 ## Interfaces
 Recipes: `setup, run, test, lint, format, format-check, type-check, build, verify-focused, verify`. Env: `UV_PROJECT_ENVIRONMENT=/home/vscode/.venv`, `UV_LINK_MODE=copy`.
 
+## Dev keyring (live testing)
+- `just dev-keyring` starts a private session bus + gnome-keyring (Secret Service) inside the container; idempotent.
+- `just live <hoot args>` runs hoot against it, e.g. `HOOT_CLIENT_ID=<id> just live login`.
+- Keyring files + dev password persist on the named volume `hoot-dev-keyring` (mounted at `~/.local/share/keyrings`).
+- MUST NOT mount the host D-Bus socket or host keyring into the container.
+
 ## Expectations & invariants
 - `devcontainer up` + `just setup` succeeds from a clean clone
 - `just verify` is the single quality gate

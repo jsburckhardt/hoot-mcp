@@ -17,3 +17,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261026-mail](20261026-mail/) | Read-only mail tools | [#8](https://github.com/jsburckhardt/hoot-mcp/issues/8) | [#25](https://github.com/jsburckhardt/hoot-mcp/pull/25) |
 | [20261026-calendar](20261026-calendar/) | Read-only calendar tools | [#9](https://github.com/jsburckhardt/hoot-mcp/issues/9) | [#26](https://github.com/jsburckhardt/hoot-mcp/pull/26) |
 | [20261026-architecture-diagrams](20261026-architecture-diagrams/) | Architecture diagrams | [#27](https://github.com/jsburckhardt/hoot-mcp/issues/27) | [#28](https://github.com/jsburckhardt/hoot-mcp/pull/28) |
+| [20261027-dev-keyring](20261027-dev-keyring/) | Opt-in dev keyring | [#29](https://github.com/jsburckhardt/hoot-mcp/issues/29) | [#30](https://github.com/jsburckhardt/hoot-mcp/pull/30) |

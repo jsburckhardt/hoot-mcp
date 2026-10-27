@@ -26,3 +26,12 @@ We will run every install, build, lint, type-check, test and run command inside 
 ## Related
 - Core-components: CC-dev-environment
 - ADRs: ADR-20261026-ci-in-devcontainer
+
+## Amendments
+- 2026-10-27 (#29): the image includes `dbus`, `gnome-keyring` and `libsecret-tools` for an **opt-in, isolated dev
+  keyring** used only for live testing (`just dev-keyring`, `just live <args>`). It runs a private session bus inside
+  the container and unlocks a dev-only keyring whose random password lives (0600) on the named volume
+  `hoot-dev-keyring` together with the keyring files, so tokens survive rebuilds. The host D-Bus session and host
+  keyring are **never** mounted or shared. Nothing starts unless the recipe is run; CI never runs it. The dev keyring is
+  weaker than a real login keyring (password on the same volume) and is for development only; production uses the
+  host OS keyring (ADR auth-token-storage). Remove the volume with `docker volume rm hoot-dev-keyring`.
