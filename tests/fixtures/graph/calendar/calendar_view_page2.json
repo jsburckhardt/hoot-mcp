@@ -2,8 +2,8 @@
   "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/calendarView(id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview)",
   "value": [
     {
-      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw3==\"",
-      "id": "AAMkAGI2TG93AAA3=",
+      "@odata.etag": "W/\"FAKEetag3\"",
+      "id": "FAKEId0000000003=",
       "subject": "Weekly sync",
       "bodyPreview": "Agenda: status updates.",
       "start": {
@@ -18,7 +18,7 @@
       "isCancelled": false,
       "showAs": "busy",
       "type": "occurrence",
-      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "seriesMasterId": "FAKEId000000000000000000010=",
       "location": {
         "displayName": "Conf Room Baker",
         "locationType": "default",
@@ -32,8 +32,8 @@
       }
     },
     {
-      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw4==\"",
-      "id": "AAMkAGI2TG93AAA4=",
+      "@odata.etag": "W/\"FAKEetag4\"",
+      "id": "FAKEId0000000004=",
       "subject": "Team offsite",
       "bodyPreview": "Planning day.",
       "start": {
@@ -48,7 +48,7 @@
       "isCancelled": false,
       "showAs": "oof",
       "type": "exception",
-      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "seriesMasterId": "FAKEId000000000000000000010=",
       "location": {
         "displayName": "Contoso HQ",
         "locationType": "default",

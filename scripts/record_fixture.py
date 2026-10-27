@@ -2,8 +2,9 @@
 
 Reads ONE JSON document on stdin (what a Graph GET returned), writes the scrubbed fixture to
 stdout. Nothing is written anywhere else: the raw payload only ever lives in this process.
-Output is checked with ``find_personal_data`` before printing; on any finding the script prints
-only a count to stderr and exits 3 (it never echoes input values).
+Output is checked with ``find_personal_data`` before printing. Exit codes (stderr messages are
+fixed and never echo input values): 2 bad JSON, 3 guard findings (count only), 4 no owner-local
+denylist (``HOOT_FIXTURE_DENYLIST`` unset, missing or empty), 5 internal error while scrubbing.
 
 Deterministic and idempotent: same input -> same output, and ``scrub(scrub(x)) == scrub(x)``.
 
@@ -13,6 +14,7 @@ Policy: docs/architecture/core-components/CC-fixtures.md. Stdlib only.
 
 from __future__ import annotations
 
+import encodings.idna
 import json
 import os
 import re
@@ -57,29 +59,85 @@ WELL_KNOWN_FOLDERS = frozenset(
     | {"Conversation History", "Scheduled", "Search Folders", "Notes"}
 )
 TZ_KEYS = frozenset({"timeZone", "originalStartTimeZone", "originalEndTimeZone"})
-TZ_RE = re.compile(
-    r"^(?:UTC|[A-Z][A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)+"
-    r"|[A-Z][A-Za-z.]*(?: [A-Z][A-Za-z.]*)* Standard Time)$"
-)
-ERROR_CODE_RE = re.compile(
-    r"^(?:Error|Invalid|Unauthenticated|Unauthorized|Forbidden|Access|Request|Service"
-    r"|Throttl|Mailbox|Resource|Item|Bad|General|Unknown|Authentication)[A-Za-z]{0,60}$"
+#: Recorded timezones reveal where the owner lives: every value becomes one of these.
+NEUTRAL_TZ = frozenset({"UTC", "Etc/UTC"})
+#: Closed set of Graph error codes kept verbatim (everything else -> "Text N").
+ERROR_CODES = frozenset(
+    {"InvalidAuthenticationToken", "ErrorItemNotFound", "ErrorAccessDenied", "Forbidden"}
+    | {"Unauthorized", "Authorization_RequestDenied", "BadRequest", "ErrorInvalidRequest"}
+    | {"ErrorInvalidIdMalformed", "ErrorInvalidUser", "ErrorInvalidParameter", "itemNotFound"}
+    | {"ResourceNotFound", "Request_ResourceNotFound", "TooManyRequests", "activityLimitReached"}
+    | {"ApplicationThrottled", "MailboxConcurrency", "ErrorServerBusy", "serviceNotAvailable"}
+    | {"ServiceUnavailable", "generalException", "InternalServerError", "UnknownError"}
+    | {"ErrorMailboxStoreUnavailable", "ErrorQuotaExceeded", "ErrorInternalServerError"}
+    | {"invalidRequest", "accessDenied", "unauthenticated", "notSupported", "badRequest"}
 )
 GRAPH_HOST = "graph.microsoft.com"
 #: Graph URL path segments kept verbatim; anything else is treated as an id.
 GRAPH_SEGMENTS = frozenset(
     {"v1.0", "beta", "me", "users", "messages", "mailFolders", "childFolders", "events"}
     | {"calendarView", "calendars", "calendar", "instances", "attachments", "$metadata"}
-    | {"delta", "$value", "$count"}
+    | {"delta", "$value", "$count", "$entity"}
     | ENUMS["wellKnownName"]
+)
+#: Graph property / annotation names (from the fixtures and the v1.0 message, event,
+#: mailFolder, recipient, location and error resources). Keys outside KEY_RE must be here.
+GRAPH_KEYS = frozenset(
+    {"@odata.context", "@odata.nextLink", "@odata.deltaLink", "@odata.etag", "@odata.type"}
+    | {"@odata.count", "@odata.id", "@odata.mediaContentType", "@removed"}
+    | {"request-id", "client-request-id"}  # Graph innerError; hyphenated by Graph itself
+    | {"id", "value", "error", "code", "message", "innerError", "date", "details", "target"}
+    | {"subject", "body", "bodyPreview", "content", "contentType", "uniqueBody", "from"}
+    | {"sender", "toRecipients", "ccRecipients", "bccRecipients", "replyTo", "emailAddress"}
+    | {"name", "address", "receivedDateTime", "sentDateTime", "createdDateTime"}
+    | {"lastModifiedDateTime", "isRead", "isDraft", "hasAttachments", "importance"}
+    | {"inferenceClassification", "conversationId", "conversationIndex", "parentFolderId"}
+    | {"internetMessageId", "webLink", "categories", "changeKey", "flag", "flagStatus"}
+    | {"isDeliveryReceiptRequested", "isReadReceiptRequested", "displayName"}
+    | {"childFolderCount", "unreadItemCount", "totalItemCount", "sizeInBytes", "isHidden"}
+    | {"wellKnownName", "start", "end", "dateTime", "timeZone", "isAllDay", "isCancelled"}
+    | {"isOrganizer", "showAs", "type", "seriesMasterId", "location", "locations"}
+    | {"locationType", "uniqueId", "uniqueIdType", "locationUri", "locationEmailAddress"}
+    | {"organizer", "attendees", "status", "response", "time", "onlineMeeting", "joinUrl"}
+    | {"isOnlineMeeting", "onlineMeetingProvider", "onlineMeetingUrl", "originalStartTimeZone"}
+    | {"originalEndTimeZone", "reminderMinutesBeforeStart", "isReminderOn", "sensitivity"}
+    | {"responseRequested", "responseStatus", "recurrence", "pattern", "range", "iCalUId"}
+    | {"interval", "month", "dayOfMonth", "daysOfWeek", "firstDayOfWeek", "index"}
+    | {"startDate", "endDate", "numberOfOccurrences", "recurrenceTimeZone", "size"}
+    | {"sequence", "coordinates", "latitude", "longitude", "altitude", "accuracy"}
+    | {"altitudeAccuracy", "street", "city", "state", "countryOrRegion", "postalCode"}
+    | {"allowNewTimeProposals", "hideAttendees", "transactionId", "occurrenceId"}
+    | {"originalStart", "webLink", "contentId", "contentLocation", "isInline"}
+)
+KEY_RE = re.compile(r"^[@$A-Za-z][A-Za-z0-9_.@]*$")
+CAMEL_RE = re.compile(r"^[a-z][A-Za-z0-9]{0,39}$")
+#: Numbers are zeroed (fail closed) unless their key is listed here or ends in ``Count``.
+NUMERIC_KEEP = frozenset(
+    {"size", "sizeInBytes", "reminderMinutesBeforeStart", "sequence", "interval"}
+    | {"dayOfMonth", "month", "numberOfOccurrences", "index", "@odata.count"}
+)
+SENSITIVE_NUM_RE = re.compile(
+    r"(?i)^(?:latitude|longitude|altitude|accuracy|altitudeAccuracy"
+    r"|postalCode|.*phone.*)$"
 )
 QUERY_KEEP = frozenset({"$top", "$skip", "$select", "$orderby", "$count", "$expand"})
 QUERY_TOKENS = frozenset({"$skiptoken", "$skipToken", "$deltatoken", "$deltaToken"})
 QUERY_TIMES = frozenset({"startDateTime", "endDateTime", "startdatetime", "enddatetime"})
-STRUCT_VALUE_RE = re.compile(r"^[A-Za-z0-9,. /]{0,200}$")
+_IDENT = r"[a-z][A-Za-z0-9]{0,39}(?:/[a-z][A-Za-z0-9]{0,39})*"
+#: $select/$orderby/$expand: comma-separated camelCase identifiers (+ asc/desc for $orderby).
+QUERY_VALUE_RES: dict[str, re.Pattern[str]] = {
+    "$select": re.compile(rf"^{_IDENT}(?:,{_IDENT})*$"),
+    "$expand": re.compile(rf"^{_IDENT}(?:,{_IDENT})*$"),
+    "$orderby": re.compile(rf"^{_IDENT}(?: (?:asc|desc))?(?:,{_IDENT}(?: (?:asc|desc))?)*$"),
+    "$top": re.compile(r"^\d{1,4}$"),
+    "$skip": re.compile(r"^\d{1,6}$"),
+    "$count": re.compile(r"^(?:true|false)$"),
+}
 
 #: Fixed anchor (a Monday): the earliest timestamp's week is moved to this week.
 ANCHOR = date(2026, 1, 5)
+#: Dates further than this from the payload median are clamped to the median.
+CLAMP = timedelta(days=730)
 TIMESTAMP_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})((?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,7})?)?)?(?:Z|[+-]\d{2}:\d{2})?)$"
 )
@@ -104,6 +162,7 @@ FAKES: dict[str, re.Pattern[str]] = {
     "uuid": re.compile(r"^00000000-0000-4000-8000-(\d{12})$"),
     "etag": re.compile(r'^W/"FAKEetag(\d+)"$'),
     "token": re.compile(r"^FAKEskiptoken(\d+)$"),
+    "key": re.compile(r"^key(\d+)$"),
 }
 
 
@@ -132,6 +191,8 @@ def _fmt(kind: str, n: int, original: str = "") -> str:
         return f'W/"FAKEetag{n}"'
     if kind == "token":
         return f"FAKEskiptoken{n}"
+    if kind == "key":
+        return f"key{n}"
     raise ValueError(kind)
 
 
@@ -150,6 +211,25 @@ def _strings(obj: Any) -> Iterator[str]:
             yield from _strings(v)
 
 
+def _numbers(obj: Any, key: str = "") -> Iterator[tuple[str, int | float]]:
+    """(nearest key, number) for every non-bool number in ``obj``."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _numbers(v, str(k))
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _numbers(v, key)
+    elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        yield key, obj
+
+
+def key_allowed(key: str) -> bool:
+    """CC-fixtures key rule: ``KEY_RE`` and (known Graph name or camelCase <= 40 chars)."""
+    if key in GRAPH_KEYS:
+        return True
+    return bool(KEY_RE.match(key)) and bool(CAMEL_RE.match(key))
+
+
 def _is_sentinel(year: int) -> bool:
     return year < 1900 or year >= 9000
 
@@ -162,6 +242,20 @@ def _parse_date(s: str) -> date | None:
         return date(int(m[1]), int(m[2]), int(m[3]))
     except ValueError:
         return None
+
+
+def _round_hour(suffix: str) -> str:
+    """Floor the time part of a timestamp suffix to the hour, keeping its exact format."""
+    return re.sub(r"(T\d{2}):(\d{2})(?::(\d{2})(\.\d+)?)?", _zero_minutes, suffix, count=1)
+
+
+def _zero_minutes(m: re.Match[str]) -> str:
+    out = f"{m[1]}:00"
+    if m[3] is not None:
+        out += ":00"
+    if m[4] is not None:
+        out += "." + "0" * (len(m[4]) - 1)
+    return out
 
 
 def _embedded_strings(s: str) -> Iterator[str]:
@@ -179,6 +273,7 @@ class Scrubber:
     used: dict[str, set[int]] = field(default_factory=dict)
     maps: dict[str, dict[str, str]] = field(default_factory=dict)
     shift: timedelta = timedelta(0)
+    median: date | None = None
 
     @classmethod
     def for_payload(cls, payload: Any) -> Scrubber:
@@ -194,10 +289,17 @@ class Scrubber:
                 if d is not None and not _is_sentinel(d.year):
                     dates.append(d)
         if dates:
-            first = min(dates)
+            dates.sort()
+            sc.median = dates[(len(dates) - 1) // 2]
+            first = min(sc._clamp(d) for d in dates)
             monday = first - timedelta(days=first.weekday())
             sc.shift = ANCHOR - monday
         return sc
+
+    def _clamp(self, d: date) -> date:
+        if self.median is not None and abs(d - self.median) > CLAMP:
+            return self.median
+        return d
 
     def fake(self, kind: str, value: str) -> str:
         if FAKES[kind].match(value):
@@ -219,7 +321,10 @@ class Scrubber:
             return None
         if _is_sentinel(d.year):
             return value
-        return (d + self.shift).isoformat() + m[4]
+        return (self._clamp(d) + self.shift).isoformat() + _round_hour(m[4])
+
+    def key(self, key: str) -> str:
+        return key if key_allowed(key) else self.fake("key", key)
 
     # URLs -----------------------------------------------------------------
 
@@ -230,13 +335,13 @@ class Scrubber:
         segs = [self._segment(unquote(s)) for s in parts.path.split("/")]
         query: list[tuple[str, str]] = []
         for k, v in parse_qsl(parts.query, keep_blank_values=True):
-            if k in QUERY_KEEP and STRUCT_VALUE_RE.match(v):
-                query.append((k, v))
+            if k in QUERY_KEEP:
+                query.append((k, v if QUERY_VALUE_RES[k].match(v) else "FAKE"))
             elif k in QUERY_TOKENS:
                 query.append((k, self.fake("token", v)))
             elif k in QUERY_TIMES:
                 query.append((k, self.timestamp(v) or "2026-01-05T00:00:00Z"))
-            elif k in QUERY_KEEP or k.startswith("$"):
+            elif k.startswith("$"):
                 query.append((k, "FAKE"))
             # unknown parameters are dropped
         path = "/".join(quote(s, safe="$.()',=") for s in segs)
@@ -255,8 +360,8 @@ class Scrubber:
         if not frag:
             return base_out
 
-        def literal(m: re.Match[str]) -> str:
-            raw = unquote(m[1])
+        def literal(raw: str) -> str:
+            raw = unquote(raw)
             if raw in ENUMS["wellKnownName"]:
                 out = raw
             elif EMAIL_RE.match(raw):
@@ -265,10 +370,20 @@ class Scrubber:
                 out = self.fake("id", raw)
             return "'" + quote(out, safe="=") + "'"
 
-        frag = re.sub(r"'([^']*)'", literal, frag)
-        if not re.fullmatch(r"[A-Za-z0-9_$.(),/@'%=+\-]*", frag):
-            frag = "redacted"
-        return f"{base_out}#{frag}"
+        def token(m: re.Match[str]) -> str:
+            t = m[0]
+            if t in GRAPH_SEGMENTS or t in GRAPH_KEYS or t == "redacted":
+                return t
+            if re.fullmatch(r"(?:#?microsoft\.graph\.[A-Za-z]+|Collection)", t):
+                return t
+            return "redacted"
+
+        pieces = re.split(r"('[^']*')", frag)
+        out = "".join(
+            literal(p[1:-1]) if i % 2 else re.sub(r"[^(),/']+", token, p)
+            for i, p in enumerate(pieces)
+        )
+        return f"{base_out}#{out}"
 
     # leaves ---------------------------------------------------------------
 
@@ -291,8 +406,8 @@ class Scrubber:
         if key in ENUMS and value in ENUMS[key]:
             return value
         if key in TZ_KEYS:
-            return value if TZ_RE.match(value) else "UTC"
-        if key == "code" and parent in ("error", "innerError") and ERROR_CODE_RE.match(value):
+            return value if value in NEUTRAL_TZ else "UTC"
+        if key == "code" and parent in ("error", "innerError") and value in ERROR_CODES:
             return value
         if UUID_RE.match(value):
             return self.fake("uuid", value)
@@ -319,14 +434,27 @@ class Scrubber:
             return self.fake("lorem", value)
         return self.fake("text", value)
 
+    def number(self, value: int | float, key: str) -> int | float:
+        if SENSITIVE_NUM_RE.match(key):
+            return type(value)(0)
+        if key in NUMERIC_KEEP or key.endswith("Count"):
+            return value
+        return type(value)(0)  # fail closed
+
     def walk(self, obj: Any, path: tuple[str, ...] = ()) -> Any:
         if isinstance(obj, dict):
-            return {k: self.walk(v, (*path, str(k))) for k, v in obj.items()}
+            out: dict[str, Any] = {}
+            for k, v in obj.items():
+                nk = self.key(str(k))
+                out[nk] = self.walk(v, (*path, nk))
+            return out
         if isinstance(obj, list):
             return [self.walk(v, path) for v in obj]
         if isinstance(obj, str):
             return self.leaf(obj, path)
-        return obj  # bool, int, float, None
+        if isinstance(obj, (int, float)) and not isinstance(obj, bool):
+            return self.number(obj, path[-1] if path else "")
+        return obj  # bool, None
 
 
 def scrub(payload: Any) -> Any:
@@ -336,9 +464,13 @@ def scrub(payload: Any) -> Any:
 
 # --- guard --------------------------------------------------------------------------
 
-ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "contoso.com")
-ALLOWED_URL_HOSTS = ("example.com", "example.org", GRAPH_HOST, "teams.microsoft.com")
-EMAIL_ANY_RE = re.compile(r"[A-Za-z0-9._%+\-]+@([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+)")
+ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "example.net", "contoso.com")
+ALLOWED_URL_HOSTS = (
+    "example.com", "example.org", "example.net", GRAPH_HOST, "teams.microsoft.com",
+    "login.microsoftonline.com", "www.microsoft.com",
+)  # fmt: skip
+_DOT = r"[.\u3002\uff0e\uff61]"
+EMAIL_ANY_RE = re.compile(rf"[\w.%+\-]+@([\w\-]+(?:{_DOT}[\w\-]+)+)")
 CONSUMER_DOMAIN_RE = re.compile(
     r"\b(?:hotmail|outlook|live|gmail|googlemail|msn)\."
     r"(?:com|net|org|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})\b",
@@ -351,35 +483,99 @@ PHONE_RES = (
 )
 URL_RE = re.compile(r"https?://([^/\s\"'<>?#]+)", re.IGNORECASE)
 REAL_ID_RE = re.compile(r"(?:AQMk|AAMk)[A-Za-z0-9+/=_\-]{36,}")
+#: Outlook-id charset runs (>= 20 chars) and long base64 runs; must start with FAKE.
+ID_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/_\-]{20,}={0,2}")
+BASE64_RUN_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{41,}={0,2}")
+#: Teams thread suffixes are not email hosts.
+TEAMS_THREAD_RE = re.compile(
+    r"(https://teams\.microsoft\.com/[^\s\"'<>]*?)@thread\.(?:v2|skype)", re.IGNORECASE
+)
 DENYLIST_ENV = "HOOT_FIXTURE_DENYLIST"
+LATLON_RE = re.compile(r"(?i)^(?:latitude|longitude|lat|lon|lng)$")
+
+
+def normalise_host(host: str) -> str | None:
+    """Casefold + IDNA (ToASCII per label); None when the host cannot be normalised."""
+    host = host.rsplit("@", 1)[-1].split(":", 1)[0]
+    labels = [lb for lb in re.split(_DOT, host.casefold()) if lb]
+    try:
+        return ".".join(encodings.idna.ToASCII(lb).decode("ascii") for lb in labels).lower()
+    except UnicodeError:
+        return None
 
 
 def _host_allowed(host: str, allowed: Iterable[str]) -> bool:
-    host = host.lower().rsplit("@", 1)[-1].split(":", 1)[0]
-    return any(host == a or host.endswith("." + a) for a in allowed)
+    norm = normalise_host(host)
+    if not norm:
+        return False
+    return any(norm == a or norm.endswith("." + a) for a in allowed)
+
+
+def _id_like(token: str) -> bool:
+    """A >=20-char Outlook-charset token that is not FAKE, a UUID or short words/path parts."""
+    if token.startswith("FAKE") or UUID_RE.match(token):
+        return False
+    if not re.search(r"[0-9]|=$", token):
+        return False  # words, paths, form-encoded text: not an id (no digit, no padding)
+    return not all(len(p) <= 12 for p in re.split(r"[-/+_]", token.rstrip("=")))
+
+
+def _scan_string(s: str, deny: list[str], found: list[str]) -> None:
+    s = unquote(s)
+    no_thread = TEAMS_THREAD_RE.sub(r"\1", s)
+    for m in EMAIL_ANY_RE.finditer(no_thread):
+        if not _host_allowed(m[1], ALLOWED_EMAIL_DOMAINS):
+            found.append("email")
+    if CONSUMER_DOMAIN_RE.search(s):
+        found.append("consumer-domain")
+    if any(rx.search(s) for rx in PHONE_RES):
+        found.append("phone")
+    for m in URL_RE.finditer(s):
+        if not _host_allowed(m[1], ALLOWED_URL_HOSTS):
+            found.append("url-host")
+    if REAL_ID_RE.search(s):
+        found.append("real-outlook-id")
+    if any(_id_like(t) for t in ID_TOKEN_RE.findall(s)):
+        found.append("id-shape")
+    if any(not t.startswith("FAKE") for t in BASE64_RUN_RE.findall(s)):
+        found.append("base64")
+    low = s.casefold()
+    if any(d in low for d in deny):
+        found.append("denylist")
+
+
+def _keys(obj: Any) -> Iterator[str]:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield str(k)
+            yield from _keys(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _keys(v)
 
 
 def find_personal_data(obj: Any, denylist: Iterable[str] = ()) -> list[str]:
-    """Return finding *kinds* (never values) for strings that look like personal data."""
-    deny = [d.lower() for d in denylist if d.strip()]
+    """Return finding *kinds* (never values) for data that looks personal."""
+    deny = [d.casefold() for d in denylist if d.strip()]
     found: list[str] = []
     for raw in _strings(obj):
-        s = unquote(raw)
-        for m in EMAIL_ANY_RE.finditer(s):
-            if not _host_allowed(m[1], ALLOWED_EMAIL_DOMAINS):
-                found.append("email")
-        if CONSUMER_DOMAIN_RE.search(s):
-            found.append("consumer-domain")
-        if any(rx.search(s) for rx in PHONE_RES):
-            found.append("phone")
-        for m in URL_RE.finditer(s):
-            if not _host_allowed(m[1], ALLOWED_URL_HOSTS):
-                found.append("url-host")
-        if REAL_ID_RE.search(s):
-            found.append("real-outlook-id")
-        low = s.lower()
-        if any(d in low for d in deny):
-            found.append("denylist")
+        _scan_string(raw, deny, found)
+    for k in _keys(obj):
+        if not key_allowed(k):
+            found.append("key")
+    for k, n in _numbers(obj):
+        if LATLON_RE.match(k) and n != 0:
+            found.append("lat-lon")
+        if isinstance(n, int) and abs(n) >= 10**7:
+            found.append("long-number")
+    return found
+
+
+def find_personal_data_text(text: str, denylist: Iterable[str] = ()) -> list[str]:
+    """Guard for a non-JSON text file or source literal (strings only, no key/number rules)."""
+    deny = [d.casefold() for d in denylist if d.strip()]
+    found: list[str] = []
+    _scan_string(text, deny, found)
     return found
 
 
@@ -398,16 +594,31 @@ def load_denylist(environ: Mapping[str, str] | None = None) -> list[str]:
 
 def main() -> int:
     try:
+        denylist = load_denylist()
+    except (OSError, UnicodeDecodeError):
+        denylist = []
+    if not denylist:
+        print(
+            f"record_fixture: refusing, {DENYLIST_ENV} must name a non-empty local denylist file",
+            file=sys.stderr,
+        )
+        return 4
+    try:
         payload = json.load(sys.stdin)
     except (ValueError, UnicodeDecodeError):
         print("record_fixture: stdin is not valid JSON", file=sys.stderr)
         return 2
-    out = scrub(payload)
-    findings = find_personal_data(out, load_denylist())
+    try:
+        out = scrub(payload)
+        findings = find_personal_data(out, denylist)
+        text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
+    except Exception:  # never echo input values from a traceback
+        print("record_fixture: internal error while scrubbing", file=sys.stderr)
+        return 5
     if findings:
         print(f"record_fixture: refusing, {len(findings)} guard finding(s)", file=sys.stderr)
         return 3
-    sys.stdout.write(json.dumps(out, indent=2, ensure_ascii=False) + "\n")
+    sys.stdout.write(text)
     return 0
 
 

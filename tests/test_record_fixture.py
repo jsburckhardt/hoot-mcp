@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import string
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
 
@@ -30,22 +32,63 @@ def dumps(x: Any) -> str:
     return json.dumps(x, ensure_ascii=False)
 
 
-# --- fixture guard over every committed fixture ---------------------------------------
+# --- fixture guard over every committed fixture and fake ------------------------------
 
 
 def _fixture_files() -> list[Path]:
-    return sorted(FIXTURES.rglob("*.json"))
+    """Every text file under tests/fixtures (binary files are skipped)."""
+    out = []
+    for p in sorted(FIXTURES.rglob("*")):
+        if p.is_file() and b"\x00" not in p.read_bytes()[:8192]:
+            out.append(p)
+    return out
+
+
+def _fakes_files() -> list[Path]:
+    return sorted((ROOT / "tests").rglob("fakes.py"))
+
+
+def _literals(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
 
 
 def test_fixture_tree_is_not_empty() -> None:
-    assert len(_fixture_files()) >= 12
+    assert len([p for p in _fixture_files() if p.suffix == ".json"]) >= 12
+    assert len(_fakes_files()) >= 2
 
 
 @pytest.mark.parametrize("path", _fixture_files(), ids=lambda p: p.relative_to(FIXTURES).as_posix())
 def test_fixture_guard(path: Path) -> None:
-    data = json.loads(path.read_text(encoding="utf-8"))
-    findings = rf.find_personal_data(data, rf.load_denylist())
+    text = path.read_text(encoding="utf-8")
+    deny = rf.load_denylist()
+    if path.suffix == ".json":
+        findings = rf.find_personal_data(json.loads(text), deny)
+    else:
+        findings = rf.find_personal_data_text(text, deny)
     assert not findings, f"{path.name}: personal-data findings {sorted(set(findings))}"
+
+
+@pytest.mark.parametrize("path", _fakes_files(), ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_fakes_guard(path: Path) -> None:
+    deny = rf.load_denylist()
+    findings = [f for lit in _literals(path) for f in rf.find_personal_data_text(lit, deny)]
+    assert not findings, f"{path.name}: personal-data findings {sorted(set(findings))}"
+
+
+def test_guard_scans_non_json_fixture_text() -> None:
+    assert "email" in rf.find_personal_data_text("From: bob@gmail.com\r\n")
+
+
+def test_fakes_literal_scan_catches_leaks(tmp_path: Path) -> None:
+    src = tmp_path / "fakes.py"
+    src.write_text(
+        'X = "AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAAD"\nY = f"{X} bob@gmail.com"\n'
+    )
+    found = [f for lit in _literals(src) for f in rf.find_personal_data_text(lit)]
+    assert {"real-outlook-id", "email"} <= set(found)
 
 
 @pytest.mark.parametrize(
@@ -58,9 +101,18 @@ def test_fixture_guard(path: Path) -> None:
         ("call +61 412 345 678", "phone"),
         ("(02) 9876 5432", "phone"),
         ("0412 345 678", "phone"),
-        ("https://evil.example.net/x", "url-host"),
+        ("https://evil.example.io/x", "url-host"),
         ("https://outlook.live.com/owa/?ItemID=1", "url-host"),
         ("AQMkADAwATM0MDAAMS1iNTcwLWI2NTEtMDACLTAwCgAuAAAD", "real-outlook-id"),
+        ("ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw1==", "id-shape"),
+        ("AAMkAGI2TG93AAAseriesMaster=", "id-shape"),
+        ("x/" + "Qm9iIFNtaXRoIGxpdmVzIGF0IDEyIFNlY3JldCBTdHJlZXQ" + "/y", "base64"),
+        ("bøb@exämple.de", "email"),
+        ("bob@EXAMPLE.com.evil.io", "email"),
+        ("bob@xn--exmple-cua.com", "email"),
+        ("bob@\uff47\uff4d\uff41\uff49\uff4c\uff0e\uff43\uff4f\uff4d", "email"),
+        ("https://teams.microsoft.com/l/x@thread.v2/bob@gmail.com", "email"),
+        ("https://evil.io/l/meetup-join/19:m@thread.v2/0", "url-host"),
     ],
 )
 def test_guard_flags(value: str, kind: str) -> None:
@@ -82,6 +134,16 @@ def test_guard_flags(value: str, kind: str) -> None:
         "AAMkAGI2TG93AAA1=",
         "FAKEId00000000000000000001=",
         "Prefer: outlook.timezone",
+        "bob@EXAMPLE.COM",
+        "bob@Example.Net",
+        "bob@example.com.",
+        "https://example.net/x",
+        "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FAKE1%40thread.v2/0",
+        "https://teams.microsoft.com/l/chat/19:abc@thread.skype/0",
+        "FAKEId0000000000000000000000000000000000000000000000001==",
+        "reminderMinutesBeforeStart",
+        "SECRET-ACCESS-TOKEN-7f3a",
+        "00000000-0000-4000-8000-000000000001",
     ],
 )
 def test_guard_allows(value: str) -> None:
@@ -172,11 +234,11 @@ def test_scrub_policy_sample() -> None:
     assert v0["webLink"].startswith("https://example.com/link/")
     assert v0["body"]["content"].startswith("<html>") and "Lorem ipsum" in v0["body"]["content"]
     assert v0["location"]["displayName"] == "Location 1"
-    # timezones: real tz names kept, garbage replaced
-    assert v0["start"]["timeZone"] == "Australia/Sydney" and v1["start"]["timeZone"] == "UTC"
-    # timestamps shifted by a whole number of weeks; sentinel kept
-    assert v0["start"]["dateTime"] == "2026-01-07T09:30:00.0000000"
-    assert v1["start"]["dateTime"] == "2026-01-14T09:30:00.0000000"
+    # timezones: every value becomes the neutral UTC (the owner's tz is location data)
+    assert v0["start"]["timeZone"] == "UTC" and v1["start"]["timeZone"] == "UTC"
+    # timestamps shifted by a whole number of weeks and floored to the hour; sentinel kept
+    assert v0["start"]["dateTime"] == "2026-01-07T09:00:00.0000000"
+    assert v1["start"]["dateTime"] == "2026-01-14T09:00:00.0000000"
     assert v0["attendees"][0]["status"]["time"] == "0001-01-01T00:00:00Z"
     # nextLink: host/path kept, token faked, timestamps shifted, free text dropped
     nl = out["@odata.nextLink"]
@@ -283,39 +345,219 @@ def test_property_personal_strings_never_survive(seed: int) -> None:
     assert rf.scrub(payload) == out
 
 
+# --- scrubber: review round 1 -----------------------------------------------------------
+
+
+def test_numbers_zeroed_unless_allowlisted() -> None:
+    payload = {
+        "coordinates": {"latitude": -33.8688, "longitude": 151.2093, "altitude": 58.0},
+        "accuracy": 12, "businessPhones": [61412345678], "mobilePhone": 412345678,
+        "postalCode": 2000, "unreadItemCount": 3, "size": 2048, "sequence": 4,
+        "reminderMinutesBeforeStart": 15, "mysteryNumber": 42, "ratio": 0.5,
+        "isRead": True,
+    }  # fmt: skip
+    out = rf.scrub(payload)
+    assert out["coordinates"] == {"latitude": 0.0, "longitude": 0.0, "altitude": 0.0}
+    assert (out["accuracy"], out["businessPhones"], out["mobilePhone"], out["postalCode"]) == (
+        0, [0], 0, 0,
+    )  # fmt: skip
+    assert (out["unreadItemCount"], out["size"], out["sequence"]) == (3, 2048, 4)
+    assert out["reminderMinutesBeforeStart"] == 15
+    assert out["mysteryNumber"] == 0 and out["ratio"] == 0.0 and out["isRead"] is True
+    assert rf.find_personal_data(out) == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "kind"),
+    [
+        ({"latitude": -33.8}, "lat-lon"),
+        ({"x": [{"lng": 151.2}]}, "lat-lon"),
+        ({"unreadItemCount": 61412345678}, "long-number"),
+        ({"v": [-12345678]}, "long-number"),
+    ],
+)
+def test_guard_flags_numbers(payload: Any, kind: str) -> None:
+    assert kind in rf.find_personal_data(payload)
+
+
+def test_guard_allows_safe_numbers() -> None:
+    assert rf.find_personal_data({"latitude": 0, "totalItemCount": 1234567, "x": 1.5}) == []
+
+
+def test_keys_outside_rule_are_renamed() -> None:
+    payload = {
+        "String {66f5a359-4659-4830-9070-00047ec6ac6e} Name Ann Smith": "x",
+        "ann_smith": "y", "AnnSmith": 1, "a" * 41: True, "request-id": "z",
+        "subject": "s", "@odata.etag": 'W/"x"', "displayName": "d",
+    }  # fmt: skip
+    out = rf.scrub(payload)
+    keys = list(out)
+    assert keys[:4] == ["key1", "key2", "key3", "key4"]
+    assert keys[4:] == ["request-id", "subject", "@odata.etag", "displayName"]
+    assert rf.scrub(out) == out
+    again = rf.scrub({"value": [{"Ann Smith": 1}, {"Ann Smith": 2}]})
+    assert [list(v) for v in again["value"]] == [["key1"], ["key1"]]
+    assert rf.find_personal_data(out) == []
+
+
+@pytest.mark.parametrize("key", ["Ann Smith", "ann_smith", "AnnSmith", "a" * 41, "x-y", "é"])
+def test_guard_flags_bad_keys(key: str) -> None:
+    assert "key" in rf.find_personal_data({key: 1})
+
+
+def test_odata_context_tokens_redacted() -> None:
+    ctx = (
+        "https://graph.microsoft.com/v1.0/$metadata#users('ann%40hotmail.com')"
+        "/mailFolders('inbox')/messages(id,subject,AnnSecretProp)/$entity"
+    )
+    out = rf.scrub({"@odata.context": ctx})["@odata.context"]
+    assert out.endswith(
+        "#users('user1%40example.com')/mailFolders('inbox')/messages(id,subject,redacted)/$entity"
+    )
+    coll = rf.scrub(
+        {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata"
+            "#Collection(microsoft.graph.event) secret words"
+        }
+    )["@odata.context"]
+    assert coll.endswith("#Collection(microsoft.graph.event)redacted")
+    assert "secret" not in coll and "Ann" not in out
+
+
+@pytest.mark.parametrize(
+    "tz", ["Australia/Sydney", "AUS Eastern Standard Time", "Juan Time", "UTC"]
+)
+def test_timezones_become_neutral(tz: str) -> None:
+    out = rf.scrub({"start": {"timeZone": tz}, "originalStartTimeZone": tz})
+    assert out == {"start": {"timeZone": "UTC"}, "originalStartTimeZone": "UTC"}
+    assert rf.scrub({"timeZone": "Etc/UTC"}) == {"timeZone": "Etc/UTC"}
+
+
+def test_timestamps_rounded_and_outliers_clamped() -> None:
+    payload = {
+        "a": "2026-10-28T09:47:13.1234567",
+        "b": "2026-10-29T23:59:59Z",
+        "c": "2026-10-30",
+        "birthday": "1984-03-02T00:00:00Z",  # > 2 years from the median -> median
+        "far": "2031-01-01T05:05:00+11:00",
+        "sentinel": "0001-01-01T00:00:00Z",
+    }
+    out = rf.scrub(payload)
+    assert out["a"] == "2026-01-07T09:00:00.0000000"
+    assert out["b"] == "2026-01-08T23:00:00Z"
+    assert out["c"] == "2026-01-09"
+    assert out["birthday"] == "2026-01-08T00:00:00Z"  # median date, own time rounded
+    assert out["far"] == "2026-01-08T05:00:00+11:00"
+    assert out["sentinel"] == "0001-01-01T00:00:00Z"
+    assert "1984" not in dumps(out) and "2031" not in dumps(out)
+    assert rf.scrub(out) == out
+
+
+def test_error_codes_closed_set() -> None:
+    out = rf.scrub(
+        {"error": {"code": "ErrorItemNotFound", "innerError": {"code": "ErrorAnnSmith"}}}
+    )
+    assert out["error"]["code"] == "ErrorItemNotFound"
+    assert out["error"]["innerError"]["code"] == "Text 1"
+
+
+@pytest.mark.parametrize(
+    ("param", "value", "kept"),
+    [
+        ("$select", "id,subject,start/dateTime", True),
+        ("$orderby", "receivedDateTime desc,subject asc", True),
+        ("$expand", "attachments", True),
+        ("$top", "25", True),
+        ("$count", "true", True),
+        ("$select", "id,Ann Smith", False),
+        ("$orderby", "subject sideways", False),
+        ("$expand", "attachments($filter=name eq 'ann')", False),
+        ("$top", "ann", False),
+        ("$select", "id," + "a" * 41, False),
+    ],
+)
+def test_structural_query_values(param: str, value: str, kept: bool) -> None:
+    url = "https://graph.microsoft.com/v1.0/me/messages?" + urlencode({param: value})
+    out = rf.scrub({"@odata.nextLink": url})["@odata.nextLink"]
+    got = dict(parse_qsl(urlsplit(out).query))[param]
+    assert got == (value if kept else "FAKE")
+
+
+def test_scrubbed_ids_are_fake_counters() -> None:
+    out = rf.scrub({"id": "AAMk" + "Qm9i" * 30 + "=", "parentFolderId": "x" * 30})
+    assert re.fullmatch(r"FAKEId0+1=", out["id"]) and re.fullmatch(
+        r"FAKEId0+2", out["parentFolderId"]
+    )
+    assert rf.find_personal_data(out) == []
+
+
 # --- CLI ----------------------------------------------------------------------------------
 
 
-def _run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], text: str) -> int:
+@pytest.fixture
+def denylist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    deny = tmp_path / "deny.txt"
+    deny.write_text("# owner terms\nZorblaxQuux\n", encoding="utf-8")
+    monkeypatch.setenv(rf.DENYLIST_ENV, str(deny))
+    return deny
+
+
+def _run(monkeypatch: pytest.MonkeyPatch, text: str) -> int:
     monkeypatch.setattr(sys, "stdin", io.StringIO(text))
-    monkeypatch.delenv(rf.DENYLIST_ENV, raising=False)
     code: int = rf.main()
     return code
 
 
 def test_cli_scrubs_stdin_to_stdout(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], denylist: Path
 ) -> None:
-    assert _run(monkeypatch, capsys, dumps(SAMPLE)) == 0
+    assert _run(monkeypatch, dumps(SAMPLE)) == 0
     out, err = capsys.readouterr()
     assert json.loads(out) == rf.scrub(SAMPLE) and err == ""
 
 
 def test_cli_rejects_bad_json_without_echo(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], denylist: Path
 ) -> None:
-    assert _run(monkeypatch, capsys, "{ann@hotmail.com") == 2
+    assert _run(monkeypatch, "{ann@hotmail.com") == 2
     out, err = capsys.readouterr()
     assert out == "" and "hotmail" not in err
 
 
 def test_cli_refuses_when_guard_fires(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], denylist: Path
 ) -> None:
-    deny = tmp_path / "deny.txt"
-    deny.write_text("Subject\n", encoding="utf-8")  # every scrubbed subject trips it
-    monkeypatch.setattr(sys, "stdin", io.StringIO(dumps({"subject": "x"})))
-    monkeypatch.setenv(rf.DENYLIST_ENV, str(deny))
-    assert rf.main() == 3
+    denylist.write_text("Subject\n", encoding="utf-8")  # every scrubbed subject trips it
+    assert _run(monkeypatch, dumps({"subject": "x"})) == 3
     out, err = capsys.readouterr()
     assert out == "" and "Subject" not in err
+
+
+@pytest.mark.parametrize("setup", ["unset", "missing", "empty", "comments-only"])
+def test_cli_requires_denylist(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, setup: str
+) -> None:
+    path = tmp_path / "deny.txt"
+    if setup == "unset":
+        monkeypatch.delenv(rf.DENYLIST_ENV, raising=False)
+    else:
+        monkeypatch.setenv(rf.DENYLIST_ENV, str(path))
+    if setup == "empty":
+        path.write_text("\n", encoding="utf-8")
+    if setup == "comments-only":
+        path.write_text("# nothing\n", encoding="utf-8")
+    assert _run(monkeypatch, dumps({"subject": "ann@hotmail.com"})) == 4
+    out, err = capsys.readouterr()
+    assert out == "" and "hotmail" not in err and str(tmp_path) not in err
+
+
+def test_cli_internal_error_is_generic(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], denylist: Path
+) -> None:
+    def boom(payload: Any) -> Any:
+        raise RuntimeError(f"leak {payload}")
+
+    monkeypatch.setattr(rf, "scrub", boom)
+    assert _run(monkeypatch, dumps({"subject": "ann@hotmail.com"})) == 5
+    out, err = capsys.readouterr()
+    assert out == "" and "hotmail" not in err and "leak" not in err

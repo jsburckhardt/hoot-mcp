@@ -49,4 +49,4 @@ When review flags the same class twice, fix it at the source (test, lint rule, C
 | URLs/tokens in logs | `RedactionFilter` on all root handlers; quiet HTTP loggers |
 | Status columns going stale | work-index test (no status column) |
 | Review tier self-reported / gamed | `scripts/risk.py` run in CI; `tests/test_risk.py` |
-| Personal data in fixtures (recorded or hand-written) | fixture guard in `tests/test_record_fixture.py` over `tests/fixtures/**/*.json`; recorder scrubs in-process (CC-fixtures) |
+| Personal data in fixtures (recorded or hand-written) | fixture guard in `tests/test_record_fixture.py` over every text file in `tests/fixtures/` and `tests/**/fakes.py` literals; recorder scrubs in-process (CC-fixtures) |

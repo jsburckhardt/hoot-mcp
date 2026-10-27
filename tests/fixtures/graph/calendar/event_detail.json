@@ -1,7 +1,7 @@
 {
   "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/events(id,subject,start,end,isAllDay,location,organizer,attendees,showAs,isCancelled,seriesMasterId,type,body,onlineMeeting)/$entity",
-  "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw1==\"",
-  "id": "AAMkAGI2TG93AAA1=",
+  "@odata.etag": "W/\"FAKEetag1\"",
+  "id": "FAKEId0000000001=",
   "subject": "Weekly sync",
   "body": {
     "contentType": "text",
@@ -19,7 +19,7 @@
   "isCancelled": false,
   "showAs": "busy",
   "type": "occurrence",
-  "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+  "seriesMasterId": "FAKEId000000000000000000010=",
   "location": {
     "displayName": "Conf Room Baker",
     "locationType": "conferenceRoom",
@@ -56,6 +56,6 @@
     }
   ],
   "onlineMeeting": {
-    "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_example/0"
+    "joinUrl": "https://teams.microsoft.com/l/meetup-join/19%3ameeting_FAKE1%40thread.v2/0"
   }
 }
