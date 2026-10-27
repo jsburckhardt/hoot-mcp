@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from hoot.config import Config
 from hoot.content import Envelope
-from hoot.logging import RedactionFilter, setup_logging
+from hoot.logging import RedactionFilter, quiet_third_party, setup_logging
 from hoot.tools import registry
 from hoot.tools.base import Deps, ToolSpec
 from hoot.tools.deps import ToolDeps
@@ -47,7 +47,9 @@ def _check_spec(spec: ToolSpec[Any, Any], cap: registry.Capability, names: set[s
 
 def _redact_root_handlers() -> None:
     # MCPServer.__init__ calls logging.basicConfig (mcp 2.3.0); make sure any
-    # handler it (or anyone) added still redacts.
+    # handler it (or anyone) added still redacts, and that HTTP libraries never log
+    # request URLs (search terms, ids) even when the embedder skipped setup_logging.
+    quiet_third_party()
     for handler in logging.getLogger().handlers:
         if not any(isinstance(f, RedactionFilter) for f in handler.filters):
             handler.addFilter(RedactionFilter())

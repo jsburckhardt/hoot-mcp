@@ -71,6 +71,12 @@ def _ensure_filter(handler: logging.Handler) -> None:
         handler.addFilter(RedactionFilter())
 
 
+def quiet_third_party() -> None:
+    """Pin :data:`QUIET_LOGGERS` to WARNING (httpx2 logs full request URLs at INFO)."""
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def setup_logging(level: str | None = None) -> logging.Handler:
     """Configure logging: stderr handler on root (WARNING); ``hoot`` at HOOT_LOG_LEVEL.
 
@@ -98,6 +104,5 @@ def setup_logging(level: str | None = None) -> logging.Handler:
     for existing in hoot.handlers:
         _ensure_filter(existing)
 
-    for name in QUIET_LOGGERS:
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_third_party()
     return handler
