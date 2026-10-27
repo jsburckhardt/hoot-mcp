@@ -80,3 +80,12 @@ def test_every_module_is_listed_in_llms_txt() -> None:
     index = (ROOT / "llms.txt").read_text(encoding="utf-8")
     missing = sorted(m for m in _modules() if f"({m}" not in index)
     assert not missing, f"llms.txt is missing modules: {missing}"
+
+
+def test_work_index_lists_every_work_item_without_status_column() -> None:
+    work = ROOT / "docs" / "work"
+    index = (work / "README.md").read_text(encoding="utf-8")
+    folders = sorted(p.name for p in work.iterdir() if p.is_dir())
+    missing = [f for f in folders if f"]({f}/)" not in index]
+    assert not missing, f"docs/work/README.md is missing work items: {missing}"
+    assert "| Status |" not in index, "status belongs in GitHub, not in the work index"
