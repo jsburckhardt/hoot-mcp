@@ -67,8 +67,19 @@ The client ID is not a secret, but keep it out of shared repos and screenshots a
 
 Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 
-**From v0.1.0 (release artifacts; see [docs/release.md](docs/release.md)):** install from the
-GitHub release with hash-pinned dependencies, as described in docs/release.md.
+**From v0.1.0 (see [docs/release.md](docs/release.md)):** install the release wheel with
+hash-enforced dependencies:
+
+```sh
+gh release download v0.1.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+(cd hoot-release && sha256sum -c SHA256SUMS)
+uv venv ~/.local/share/hoot-mcp/venv --python 3.12
+VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
+VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.1.0-py3-none-any.whl
+~/.local/share/hoot-mcp/venv/bin/hoot --version
+```
+
+`uv tool install hoot-mcp==0.1.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
 
 **Today (before a release exists)** — pick one:
 

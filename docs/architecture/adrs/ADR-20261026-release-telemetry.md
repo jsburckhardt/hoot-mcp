@@ -33,7 +33,18 @@ We will:
   which builds in the devcontainer and attaches sdist, wheel, `requirements.lock` and `SHA256SUMS` to a GitHub
   Release (job-scoped `contents: write`). `publish-pypi.yml` (`id-token: write`, `contents: read`) refuses
   unless the tag is a published release, downloads **those assets** and verifies `SHA256SUMS` before publishing,
-  so PyPI receives the exact verified bytes rather than a rebuild. Procedure: `docs/release.md`.
+  so PyPI receives the release's bytes rather than a rebuild. Procedure: `docs/release.md`.
+- **2026-10-27 (#12, review round 1):** `release.yml` is split into `build` (`contents: read`; devcontainer
+  verify/build/lock, exact filename checks, `SHA256SUMS`, workflow artifact) and `release` (`contents: write`; runs
+  no repo code; verifies `SHA256SUMS` and creates the release with `--verify-tag`). `build` refuses tags whose
+  commit is not an ancestor of `origin/main` and tags not matching normalised PEP 440 `vX.Y.Z[aN|bN|rcN]`.
+  `publish-pypi.yml` has top-level `permissions: {}`, runs only from `main`, and its job alone holds
+  `contents: read`, `actions: read` (artifact download) and `id-token: write`; it requires the release-asset
+  `SHA256SUMS` to equal the build artifact of the successful `release.yml` run for the tag's commit, so PyPI gets
+  **checksum-cross-checked** bytes. **Tag signing is advisory** — not enforceable on a free private repo.
+  **Residual risk:** an actor with write access can still push tags, dispatch publishing or alter workflows and
+  artifacts consistently; the real gate is keeping write access to the owner. Follow-ups when public/paid:
+  `pypi` environment with required reviewer, tag rulesets, immutable releases, artifact attestations.
 
 ## Related
 - Core-components: CC-ci, CC-dependencies

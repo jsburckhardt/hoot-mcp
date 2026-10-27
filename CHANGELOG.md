@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Least-privilege Graph scopes; read-only by default.
 - No secrets, tokens or mail content in logs or errors (redaction filter, quiet HTTP loggers).
 - No telemetry: no OpenTelemetry SDK or exporter is installed (guarded by a test).
-- All dependencies and CI actions pinned (exact versions, `uv.lock`, actions by full commit SHA).
+- Python dependencies pinned in `uv.lock` (hash-pinned `requirements.lock` for releases) and CI actions pinned by
+  full commit SHA. Not fully pinned yet: devcontainer features use major-version tags (e.g. `:1`, `:2`) and the
+  base image is not digest-pinned; follow-up to pin them by digest.
 
 [Unreleased]: https://github.com/jsburckhardt/hoot-mcp/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/jsburckhardt/hoot-mcp/releases/tag/v0.1.0
