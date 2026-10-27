@@ -15,7 +15,9 @@ New work touches this component if it:
 - changes merge/branch policy
 
 ## Rules
-- MUST classify every PR with `just risk` and follow REVIEW.md for who approves/merges
+- MUST compute the review tier in CI (`just risk origin/<base>`) and follow REVIEW.md for who approves/merges;
+  agents merge only when CI says `risk-tier: low` and the escalation checklist is clear
+- MUST keep `actions/checkout` `fetch-depth: 0` (the classifier needs the merge-base)
 - MUST keep the PR template sections (tier, look-here, testing, revert)
 - MUST pin actions by full commit SHA
 - MUST default to `permissions: contents: read`; elevate per job only with an ADR

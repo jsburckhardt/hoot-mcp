@@ -11,15 +11,20 @@ verification and fresh-context review already ran on every change. Inspired by
 https://claude.dev/blog/solving-code-review-at-anthropic/.
 
 ## Decision
-We will review by risk tier, defined in `REVIEW.md` and computed from changed paths by `just risk`
-(the change sets the tier, not the author; highest path wins; unknown → medium):
-- **Low** (work docs, overview/CC docs, README, llms.txt, tests/fixtures only): the agent merges after all gates are
-  green, and reports it in the next status digest.
-- **Medium** (tool logic, anything unlisted): the owner approves from the PR summary and look-here lines and merges.
-- **High** (auth, registry/gating, server, sanitiser, logging, Graph client/validation, config, deps, CI,
-  devcontainer, justfile, scripts, ADRs, AGENTS.md, REVIEW.md): the owner reviews the diff and merges.
-All tiers keep PR-only delivery, signed commits, `just verify`, and fresh-context review. An agent approval never
-substitutes for the owner's. Tokens, scopes, write capabilities and new runtime dependencies are always high.
+We will review by risk tier, defined in `REVIEW.md` and computed by `scripts/risk.py`, which CI runs against the
+PR base (`risk-tier: …` in the `ci / verify` log) — the authoritative tier is never self-reported. The change sets
+the tier, not the author; highest wins; fail-safe defaults:
+- **Low** (only `docs/work/**`, `docs/architecture/overview.md`, `README.md`, newly added non-security tests/fixtures):
+  the agent may merge after all gates pass and CI says `low`, and reports it in the next status digest.
+- **Medium** (the tool-logic modules `tools/{mail,calendar,_meta}.py`, `graph/query.py`, modified ordinary tests,
+  unlisted non-`src` paths): the owner approves from the PR summary and look-here lines and merges.
+- **High** (every other `src/hoot/**` path including new modules, security tests and fixtures, CC docs, ADRs,
+  `llms.txt`, `AGENTS.md`, `REVIEW.md`, `SECURITY.md`, `.gitignore`, deps, CI, devcontainer, justfile, scripts;
+  any deletion outside `docs/work`, mode change, symlink/submodule; added src lines touching scopes, write verbs,
+  tokens, keyring or `HOOT_ALLOW_*`): the owner reviews the diff and merges.
+Agent-instruction documents are high so an agent cannot rewrite its own rules. All tiers keep PR-only delivery,
+signed commits, `just verify`, and fresh-context review. An agent approval never substitutes for the owner's.
+An empty diff is an error, never low.
 
 ## Alternatives
 | Option | Pros | Cons | Why rejected |
@@ -31,7 +36,8 @@ substitutes for the owner's. Tokens, scopes, write capabilities and new runtime 
 ## Consequences
 - Positive: owner time goes to the code that guards the mailbox; docs/tests flow without waiting.
 - Negative / trade-offs: low-tier changes land without human review (mitigated: reversible, gated, reported).
-- Follow-ups: when public, add CODEOWNERS + branch protection requiring the owner on high-tier paths.
+- Follow-ups: when public, add CODEOWNERS + branch protection requiring the owner on high-tier paths; owner samples
+  agent-merged PRs weekly and promotes paths that surprise.
 
 ## Related
 - Core-components: CC-ci
