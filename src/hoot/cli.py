@@ -64,12 +64,13 @@ def _cmd_serve(config: Config) -> int:
     import anyio
 
     from hoot.server import run_stdio
+    from hoot.tools.deps import make_deps
 
     try:
         scopes = auth.granted_scopes(config)
     except auth.AuthError:
         scopes = frozenset()  # not signed in: read tools still register and return auth_required
-    anyio.run(run_stdio, config, scopes)
+    anyio.run(run_stdio, config, scopes, make_deps(config))
     return EXIT_OK
 
 

@@ -26,7 +26,11 @@ New work touches this component if it:
 - `GraphClient(token_provider, timezone, transport=None, *, sleep=asyncio.sleep, timeout=10.0, deadline=60.0)` — `timezone` must match `^[A-Za-z0-9_+\-/]{1,64}$`; `deadline` is the overall per-call budget (retries + sleeps + pages) → `timeout`.
 - `await GraphClient.get(path, query: Query | None = None, *, body_text=False) -> dict`
 - `await GraphClient.paginate(path, query: Query | None = None, limit=100, max_pages=10, *, body_text=False) -> list[dict]`
-- `Query(top, select: tuple[str, ...], orderby, search, start, end, is_read)` — frozen; validated on construction; `Query.from_mapping(d)` rejects unknown keys; rendered to `$top/$select/$orderby/$search/startDateTime/endDateTime/$filter=isRead eq …` internally. No raw OData strings are accepted.
+- `await GraphClient.paginate_page(...same args...) -> tuple[list[dict], bool]` — items plus `truncated`: True when a page
+  held more than `limit` items, `limit` was reached with an `@odata.nextLink` pending, `max_pages` ran out with a
+  nextLink pending, or a disallowed nextLink stopped paging. Exactly `limit` items with no nextLink → False.
+  `paginate` delegates to it and drops the flag.
+- `Query(top, select: tuple[str, ...], orderby, search, start, end, is_read, received_before, received_on_or_before)` — frozen; validated on construction; `Query.from_mapping(d)` rejects unknown keys; rendered to `$top/$select/$orderby/$search/startDateTime/endDateTime/$filter` internally; `$filter` joins `receivedDateTime lt|le <UTC Z>` (first; `received_before` → `lt`, `received_on_or_before` → `le`, mutually exclusive; full precision via `query.utc_iso`: `isoformat`, microseconds kept, `Z`) and `isRead eq …` with `and`. `search` combined with `orderby`/`is_read`/`received_before`/`received_on_or_before` → `invalid_input` (Graph rejects `$search` with `$filter`/`$orderby` on messages). No raw OData strings are accepted.
 - `validate_id(s) -> str` (URL-encoded segment), `search_term(s) -> str` (NFC; rejects `"`, `\`, control/format chars; KQL like `from:alice` is allowed because the term is always wrapped in quotes), `validate_range(start, end)` (tz-aware, `start < end`, ≤ 366 days).
 - `GraphError(code, request_id)`; HTTP 400 → `invalid_input`, 401 → `auth_required`, 403 → `forbidden`, 404 → `not_found`, 429/503 (after 3 retries) → `throttled`; token-provider failure → `auth_required`.
 

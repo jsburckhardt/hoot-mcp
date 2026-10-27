@@ -142,13 +142,17 @@ def test_serve_runs_stdio_with_granted_scopes(monkeypatch: pytest.MonkeyPatch) -
 
     seen: dict[str, object] = {}
 
-    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+    async def fake_run_stdio(config: object, scopes: frozenset[str], deps: object) -> None:
         seen["scopes"] = scopes
+        seen["deps"] = deps
 
     monkeypatch.setattr(auth, "granted_scopes", lambda config: frozenset({"Mail.Read"}))
     monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
     assert main(["serve"]) == 0
     assert seen["scopes"] == frozenset({"Mail.Read"})
+    from hoot.tools.deps import ToolDeps
+
+    assert isinstance(seen["deps"], ToolDeps)
 
 
 def test_serve_without_login_uses_no_scopes(
@@ -160,7 +164,7 @@ def test_serve_without_login_uses_no_scopes(
 
     seen: dict[str, object] = {}
 
-    async def fake_run_stdio(config: object, scopes: frozenset[str]) -> None:
+    async def fake_run_stdio(config: object, scopes: frozenset[str], deps: object) -> None:
         seen["scopes"] = scopes
 
     def not_signed_in(config: object) -> frozenset[str]:
@@ -170,4 +174,35 @@ def test_serve_without_login_uses_no_scopes(
     monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
     assert main(["serve"]) == 0
     assert seen["scopes"] == frozenset()
+    assert capsys.readouterr().out == ""
+
+
+def test_serve_signed_out_lists_all_mail_tools_and_closes_client(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Real `hoot serve` path (run_stdio + build_server + make_deps), stdio replaced."""
+    from mcp.server.mcpserver import MCPServer
+
+    from hoot.graph import GraphClient
+
+    seen: dict[str, object] = {}
+    closed: list[bool] = []
+
+    async def fake_run_stdio_async(self: MCPServer) -> None:
+        seen["tools"] = {t.name for t in await self.list_tools()}
+
+    async def fake_aclose(self: GraphClient) -> None:
+        closed.append(True)
+
+    def not_signed_in(config: object) -> frozenset[str]:
+        raise auth.AuthError("auth_required")
+
+    monkeypatch.setattr(auth, "granted_scopes", not_signed_in)
+    monkeypatch.setattr(MCPServer, "run_stdio_async", fake_run_stdio_async)
+    monkeypatch.setattr(GraphClient, "aclose", fake_aclose)
+    assert main(["serve"]) == 0
+    tools = seen["tools"]
+    assert isinstance(tools, set)
+    assert {"list_folders", "list_messages", "get_message", "search_messages"} <= tools
+    assert closed == [True]
     assert capsys.readouterr().out == ""

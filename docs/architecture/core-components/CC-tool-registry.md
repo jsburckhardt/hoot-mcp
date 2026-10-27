@@ -22,7 +22,7 @@ New work touches this component if it:
 - MUST NOT write to stdout outside the protocol
 
 ## Interfaces
-- `hoot.server.build_server(config, granted_scopes: frozenset[str], deps=None) -> MCPServer` — the only
+- `hoot.server.build_server(config, granted_scopes: frozenset[str], deps) -> MCPServer` (`deps` required) — the only
   registration point. Constructs `MCPServer(name="hoot")` (no `log_level`: mcp 2.3.0 calls
   `logging.basicConfig` in `__init__`), re-applies `RedactionFilter` to every root handler, then for each selected
   capability validates every spec and calls `add_tool(spec.as_function(), name=, description=, structured_output=True)`.
@@ -30,8 +30,9 @@ New work touches this component if it:
   the output model has no `hoot.content.Envelope`-typed field; the input model is not `extra="forbid"`; duplicate name.
   The registered argument model is re-derived with `extra="forbid"` (published input schema has
   `additionalProperties: false`; unknown keys are rejected). Afterwards `server.add_tool` raises `RuntimeError`.
-- `hoot.server.run_stdio(config, granted_scopes, deps=None)` — `setup_logging(config.log_level)` first, then
-  `run_stdio_async()`. `python -m hoot.server` is a thin **test-only** entry (no granted scopes). The production
+- `hoot.server.run_stdio(config, granted_scopes, deps: ToolDeps)` — `setup_logging(config.log_level)` first, then
+  `run_stdio_async()`; owns `deps` and awaits `deps.aclose()` (closes the Graph client) in `finally`.
+  `python -m hoot.server` is a thin **test-only** entry (no granted scopes, `make_deps(load_config())`). The production
   entry is `hoot serve` (CLI): it reads granted scopes from auth (none when signed out; a missing
   `HOOT_CLIENT_ID` is a configuration error) and calls `run_stdio`.
 - `hoot.tools.ToolSpec(name, description, input_model, output_model, handler, capability, kind: Kind, content=False)`
@@ -40,7 +41,7 @@ New work touches this component if it:
 - `hoot.tools.Capability(name, kind: Kind.READ|WRITE, scopes, config_attr=None, factories=())`; `flag` is a property
   derived from `config_attr` (`HOOT_<CONFIG_ATTR>`); factory = `Callable[[deps], Sequence[ToolSpec]]`.
 - `hoot.tools.CAPABILITIES`: read-only `MappingProxyType` — `mail.read`, `calendar.read` (read), `calendar.write`
-  (write, `HOOT_ALLOW_CALENDAR_WRITE`). v1 has no factories (tools land in #8/#9). Tests monkeypatch
+  (write, `HOOT_ALLOW_CALENDAR_WRITE`). `mail.read` factory: `hoot.tools.mail.mail_tools`. Tests monkeypatch
   `hoot.tools.registry.CAPABILITIES` / `hoot.tools.registry.enabled_capabilities`; there are no test-only parameters.
 - `hoot.tools.scope_key(scope)`: strip, lower-case, then drop `https://graph.microsoft.com/` and
   `00000003-0000-0000-c000-000000000000/` prefixes.
@@ -48,6 +49,42 @@ New work touches this component if it:
   it is in `enabled_capabilities(config)` (never in v1) AND its flag is true AND its scopes ⊆ granted AND granted ⊆
   enabled scopes + `offline_access`. OIDC scopes `openid`, `profile`, `email`, `offline_access` are ignored for the
   over-scope check (ADR-20261026-scope-capability-model, Amendments).
+
+- `hoot.tools.deps.ToolDeps(graph: GraphClient, config: Config)` — what factories receive in production;
+  `make_deps(config)` builds one `GraphClient(token_provider=auth.get_access_token(config) (silent only),
+  timezone=config.timezone)`. `hoot serve` passes `make_deps(config)` to `run_stdio`. `ToolDeps.aclose()` closes the client.
+  Factories call `require_deps(deps)`: anything other than `ToolDeps` raises `TypeError` (wiring bug, fails build).
+- `hoot.tools._meta` — validation for metadata returned OUTSIDE the envelope (shared by mail and calendar):
+  `meta_id` (required id, `validate_id` charset/length, else `GraphError("graph_error")`), `optional_id` (malformed →
+  `None`, dropped), `parse_datetime`/`meta_datetime` (parse ISO incl. 7 fraction digits; re-emit aware as UTC `…Z`
+  full precision, naive as naive ISO; malformed → `None`).
+- Tool errors: handlers catch `GraphError` and raise `mcp` `ToolError` with the fixed message
+  (`auth_required` → ``Not signed in: run `hoot login` ``; others → `GraphError.message`). Any other exception →
+  `ToolError` with the fixed `graph_error` message; only the exception type name is logged. Graph bodies never reach
+  the client.
+
+## Tools
+All `mail.read` (kind READ, scope `Mail.Read`, `content=True`). One nonce per response; every user-content string
+(subject, sender/recipient names+addresses, preview, body, folder names) is only in the `content: Envelope`
+field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>.<field>"`.
+- `list_folders(include_children=false)` → `/me/mailFolders` (+ one level `/childFolders` for up to 20 parents);
+  `folders[{id, parent_id, unread_count, total_count, child_count}]`, `truncated` (any cap hit: 100 folders,
+  20 parents, paging), envelope `display_name`. Malformed `parent_id` → `null`; malformed `id` → `graph_error`.
+- `list_messages(folder="inbox", unread_only=false, limit=20 (1..50), before=None, cursor=None)` — `folder` is a
+  well-known name, matched case-insensitively (`inbox, sentitems, drafts, archive, deleteditems, junkemail, outbox,
+  msgfolderroot, scheduled` — a subset of Graph's documented well-known folder names) or a validated id. Always
+  `$orderby=receivedDateTime desc`; the receivedDateTime clause always leads `$filter`. Paging: `next_cursor` (set
+  iff `paginate_page` reports more) is opaque base64url JSON `{v:1, r:<boundary receivedDateTime, UTC, full
+  precision; sub-µs digits rounded up>, ids:[ids returned at r, ≤50]}`; the next call sends
+  `receivedDateTime le r`, `$top = limit + len(ids)` and drops those ids, so messages sharing the boundary timestamp
+  are neither skipped nor repeated. `before` (strictly-before filter, `lt`) and `cursor` are mutually exclusive;
+  `unread_only` without either sends `receivedDateTime le now+1d and isRead eq false`. Malformed cursor →
+  `invalid_input`. `received` is re-emitted normalised (`_meta.meta_datetime`).
+- `get_message(id)` → `/me/messages/{id}` with `Prefer: outlook.body-content-type="text"`; if Graph still returns
+  `body.contentType != "text"`, tags are stripped to text with stdlib `html.parser` (script/style/head dropped) before
+  sanitising and `body_was_html=true`; envelope `subject,
+  from_name, from_address, to, cc, body` (body capped at `BODY_LIMIT`); `has_attachments` only, no attachment data.
+- `search_messages(query, limit=20)` → `/me/messages?$search="…"` (no `$filter`/`$orderby`; relevance order).
 
 ## Expectations & invariants
 - Read tools always registered (return `auth_required` when logged out)

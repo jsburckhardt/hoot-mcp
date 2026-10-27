@@ -18,6 +18,7 @@ from hoot.content import Envelope
 from hoot.logging import RedactionFilter, setup_logging
 from hoot.tools import registry
 from hoot.tools.base import Deps, ToolSpec
+from hoot.tools.deps import ToolDeps
 
 SERVER_NAME = "hoot"
 _log = logging.getLogger("hoot.server")
@@ -80,7 +81,7 @@ def _locked_remove_tool(*_args: object, **_kwargs: object) -> NoReturn:
     raise RuntimeError("tool set is fixed after build_server")
 
 
-def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps = None) -> MCPServer:
+def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps) -> MCPServer:
     """Build the server with the fixed, capability-gated tool set; then lock it."""
     server = MCPServer(name=SERVER_NAME)
     _redact_root_handlers()
@@ -103,15 +104,23 @@ def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps = No
     return server
 
 
-async def run_stdio(config: Config, granted_scopes: frozenset[str], deps: Deps = None) -> None:
-    """Configure stderr logging, then serve MCP over stdio until EOF."""
-    setup_logging(config.log_level)
-    await build_server(config, granted_scopes, deps).run_stdio_async()
+async def run_stdio(config: Config, granted_scopes: frozenset[str], deps: ToolDeps) -> None:
+    """Configure stderr logging, then serve MCP over stdio until EOF.
+
+    Owns the lifecycle of ``deps``: its Graph client is closed on exit (also on error).
+    """
+    try:
+        setup_logging(config.log_level)
+        await build_server(config, granted_scopes, deps).run_stdio_async()
+    finally:
+        await deps.aclose()
 
 
 if __name__ == "__main__":  # pragma: no cover - thin test entry; production is `hoot serve`
     import anyio
 
     from hoot.config import load_config
+    from hoot.tools.deps import make_deps
 
-    anyio.run(run_stdio, load_config(), frozenset[str]())
+    _config = load_config()
+    anyio.run(run_stdio, _config, frozenset[str](), make_deps(_config))

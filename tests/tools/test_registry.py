@@ -9,7 +9,7 @@ from hoot.config import CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
 from hoot.server import build_server
 from hoot.tools import CAPABILITIES, Kind, scope_key
 
-from .fakes import ALL_CAPS, FAKE_READ, FAKE_WRITE, install
+from .fakes import ALL_CAPS, FAKE_READ, FAKE_WRITE, fake_deps, install
 
 READ = frozenset({"Mail.Read", "Calendars.Read", "offline_access"})
 WRITE = READ | {"Calendars.ReadWrite"}
@@ -31,8 +31,7 @@ def test_table_shape() -> None:
     assert CAPABILITIES[CAP_CALENDAR_WRITE].flag == "HOOT_ALLOW_CALENDAR_WRITE"
     assert CAPABILITIES[CAP_MAIL_READ].kind is Kind.READ
     assert CAPABILITIES[CAP_MAIL_READ].flag is None
-    # v1 registers no real tools.
-    assert all(not c.factories for c in CAPABILITIES.values())
+    assert CAPABILITIES[CAP_MAIL_READ].factories  # mail tools (#8)
 
 
 def test_table_is_read_only() -> None:
@@ -56,8 +55,15 @@ def test_scope_key(raw: str, key: str) -> None:
 
 
 @pytest.mark.anyio
-async def test_v1_server_has_no_tools() -> None:
-    assert await _names(build_server(Config(allow_calendar_write=True), WRITE)) == set()
+async def test_v1_real_table_registers_only_read_tools() -> None:
+    names = await _names(build_server(Config(allow_calendar_write=True), WRITE, fake_deps()))
+    assert {"list_folders", "list_messages", "get_message", "search_messages"} <= names
+    assert not any("create" in n or "update" in n or "delete" in n for n in names)
+
+
+def test_real_factories_reject_missing_deps() -> None:
+    with pytest.raises(TypeError, match="ToolDeps"):
+        build_server(Config(), READ, None)
 
 
 @pytest.mark.anyio
@@ -81,7 +87,7 @@ async def test_write_gating(
     monkeypatch: pytest.MonkeyPatch, flag: bool, granted: frozenset[str], present: bool
 ) -> None:
     install(monkeypatch)
-    names = await _names(build_server(Config(allow_calendar_write=flag), granted))
+    names = await _names(build_server(Config(allow_calendar_write=flag), granted, fake_deps()))
     assert "fake_read" in names  # reads always registered
     assert ("fake_create_event" in names) is present
 
@@ -89,7 +95,7 @@ async def test_write_gating(
 @pytest.mark.anyio
 async def test_v1_enabled_capabilities_keep_write_inert(monkeypatch: pytest.MonkeyPatch) -> None:
     install(monkeypatch, enabled=None)
-    names = await _names(build_server(Config(allow_calendar_write=True), WRITE))
+    names = await _names(build_server(Config(allow_calendar_write=True), WRITE, fake_deps()))
     assert names == {"fake_read"}
 
 
@@ -98,7 +104,7 @@ async def test_write_scope_counts_as_over_scoped_when_not_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     install(monkeypatch, enabled=ALL_CAPS - {CAP_CALENDAR_WRITE})
-    names = await _names(build_server(Config(allow_calendar_write=True), WRITE))
+    names = await _names(build_server(Config(allow_calendar_write=True), WRITE, fake_deps()))
     assert names == {"fake_read"}
 
 
@@ -126,11 +132,11 @@ def test_build_rejects_bad_specs(
 ) -> None:
     install(monkeypatch, reads=reads, writes=writes)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match=match):
-        build_server(Config(allow_calendar_write=True), WRITE)
+        build_server(Config(allow_calendar_write=True), WRITE, fake_deps())
 
 
 def test_registration_locked_after_build() -> None:
-    server = build_server(Config(), READ)
+    server = build_server(Config(), READ, fake_deps())
 
     async def late() -> None:
         return None
@@ -142,7 +148,7 @@ def test_registration_locked_after_build() -> None:
 @pytest.mark.anyio
 async def test_call_via_client_uses_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
     install(monkeypatch)
-    async with Client(build_server(Config(), READ)) as client:
+    async with Client(build_server(Config(), READ, fake_deps())) as client:
         result = await client.call_tool("fake_read", {"text": "hi"})
     assert not result.is_error
     content = result.structured_content["content"]
@@ -153,6 +159,6 @@ async def test_call_via_client_uses_envelope(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.anyio
 async def test_unknown_argument_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     install(monkeypatch)
-    async with Client(build_server(Config(), READ)) as client:
+    async with Client(build_server(Config(), READ, fake_deps())) as client:
         result = await client.call_tool("fake_read", {"text": "hi", "unknown_key": 1})
     assert result.is_error

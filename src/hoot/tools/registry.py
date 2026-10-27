@@ -1,8 +1,7 @@
 """Capability table and gating (ADR-20261026-scope-capability-model).
 
 ``CAPABILITIES`` maps capability -> flag, required scopes, read/write kind and
-tool factories. v1 registers no real tools; mail (#8) and calendar (#9) add
-their factories here.
+tool factories. Mail (#8) and calendar (#9) add their factories here.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from hoot.config import (
     enabled_capabilities,
 )
 from hoot.tools.base import Kind, ToolFactory
+from hoot.tools.mail import mail_tools
 
 # OIDC scopes MSAL adds on its own; never counted as over-consent
 # (ADR-20261026-scope-capability-model, Amendments).
@@ -49,7 +49,10 @@ class Capability:
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
     {
         CAP_MAIL_READ: Capability(
-            CAP_MAIL_READ, Kind.READ, frozenset({CAPABILITY_SCOPES[CAP_MAIL_READ]})
+            CAP_MAIL_READ,
+            Kind.READ,
+            frozenset({CAPABILITY_SCOPES[CAP_MAIL_READ]}),
+            factories=(mail_tools,),
         ),
         CAP_CALENDAR_READ: Capability(
             CAP_CALENDAR_READ, Kind.READ, frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]})
