@@ -22,3 +22,6 @@ Status: done
 Notes: id-shape heuristic ignores tokens without a digit/padding and runs of ≤12-char word/path parts
 (Graph paths, `SECRET-ACCESS-TOKEN-7f3a`-style fakes, form-encoded `$orderby`); longer base64 is still
 caught by the `base64` and `real-outlook-id` checks.
+
+## Round 2
+No blockers/majors; deviations confirmed safe (scrubber is the first line, guard second). Accepted minors: guard ignores UUIDs in hand-written fakes (recorded output fakes UUIDs); camelCase extension keys ≤40 kept (denylist still applies).
