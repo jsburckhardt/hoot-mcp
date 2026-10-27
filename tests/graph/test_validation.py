@@ -13,6 +13,8 @@ from hoot.graph import GraphError, search_term, validate_id, validate_range
         ("AAMkAD=", "AAMkAD%3D"),
         ("a+b/c_d-e", "a%2Bb%2Fc_d-e"),
         ("x" * 512, "x" * 512),
+        # synthetic, real-shaped Outlook id (base64 with + / and padding); never a fixture
+        ("AAMkAD" + "Zm9v+YmFy/" * 14 + "AAA=", "AAMkAD" + "Zm9v%2BYmFy%2F" * 14 + "AAA%3D"),
     ],
 )
 def test_validate_id_ok(raw: str, encoded: str) -> None:

@@ -102,7 +102,7 @@ async def test_list_events_request_and_recurring_occurrences() -> None:
     assert [e["index"] for e in events] == [0, 1, 2, 3]
     occurrences = [e for e in events if e["type"] == "occurrence"]
     assert len(occurrences) == 2
-    assert {e["series_master_id"] for e in occurrences} == {"AAMkAGI2TG93AAAseriesMaster="}
+    assert {e["series_master_id"] for e in occurrences} == {"FAKEId000000000000000000010="}
     assert events[3]["type"] == "exception" and events[3]["is_all_day"] is True
     assert events[0]["start"] == {
         "date_time": "2026-10-27T09:00:00",  # parsed + re-emitted normalised
@@ -187,16 +187,16 @@ async def test_limit_bounds(limit: int) -> None:
 @pytest.mark.anyio
 async def test_get_event_request_and_shape() -> None:
     graph = Graph(ok("event_detail"))
-    result = await call(graph, "get_event", {"id": "AAMkAGI2TG93AAA1="})
+    result = await call(graph, "get_event", {"id": "FAKEId0000000001="})
     assert not result.is_error
     req = graph.requests[0]
-    assert req.url.raw_path.split(b"?")[0] == b"/v1.0/me/events/AAMkAGI2TG93AAA1%3D"
+    assert req.url.raw_path.split(b"?")[0] == b"/v1.0/me/events/FAKEId0000000001%3D"
     params = dict(req.url.params)
     assert {"body", "attendees", "onlineMeeting", "organizer"} <= set(params["$select"].split(","))
     assert req.headers["Prefer"] == f'outlook.timezone="{TZ}", outlook.body-content-type="text"'
 
     out = result.structured_content
-    assert out["id"] == "AAMkAGI2TG93AAA1=" and out["type"] == "occurrence"
+    assert out["id"] == "FAKEId0000000001=" and out["type"] == "occurrence"
     assert out["attendees"] == [
         {"index": 0, "type": "required", "response": "accepted"},
         {"index": 1, "type": "optional", "response": "none"},
@@ -230,7 +230,7 @@ async def test_graph_error_surfaces_fixed_message() -> None:
             404, json=body, headers={"request-id": "7d5b0e5c-0000-4000-8000-000000000001"}
         )
     )
-    result = await call(graph, "get_event", {"id": "AAMkAGI2TG93AAA9="})
+    result = await call(graph, "get_event", {"id": "FAKEId0000000009="})
     assert result.is_error
     text = result.content[0].text
     assert "The requested resource was not found." in text
@@ -253,9 +253,9 @@ async def test_auth_error_surfaces_fixed_message() -> None:
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
-        ("WEEKLY", ["AAMkAGI2TG93AAA1=", "AAMkAGI2TG93AAA3="]),  # subject, case-insensitive
-        ("contoso dental", ["AAMkAGI2TG93AAA2="]),  # location
-        ("insurance", ["AAMkAGI2TG93AAA2="]),  # bodyPreview
+        ("WEEKLY", ["FAKEId0000000001=", "FAKEId0000000003="]),  # subject, case-insensitive
+        ("contoso dental", ["FAKEId0000000002="]),  # location
+        ("insurance", ["FAKEId0000000002="]),  # bodyPreview
         ("nothing-matches", []),
     ],
 )
@@ -533,7 +533,7 @@ async def test_invalid_ids_dropped_or_fixed_error() -> None:
     assert out["events"][0]["series_master_id"] is None
     detail = {**fixture("event_detail"), "id": "a b"}
     graph = Graph(httpx2.Response(200, json=detail))
-    result = await call(graph, "get_event", {"id": "AAMkAGI2TG93AAA1="})
+    result = await call(graph, "get_event", {"id": "FAKEId0000000001="})
     assert result.is_error and "Microsoft Graph returned an error." in result.content[0].text
 
 
@@ -560,7 +560,7 @@ async def test_injection_in_get_event_stays_inside_envelope() -> None:
     detail["body"] = {"contentType": "text", "content": evil}
     detail["location"] = {"displayName": evil}
     graph = Graph(httpx2.Response(200, json=detail))
-    out = (await call(graph, "get_event", {"id": "AAMkAGI2TG93AAA1="})).structured_content
+    out = (await call(graph, "get_event", {"id": "FAKEId0000000001="})).structured_content
     fields = out["content"]["fields"]
     nonce = fields["subject"][len("<<untrusted:") : len("<<untrusted:") + 16]
     for value in fields.values():
@@ -620,6 +620,6 @@ async def test_get_event_body_capped() -> None:
     detail = fixture("event_detail")
     detail["body"] = {"contentType": "text", "content": "y" * 50_000}
     graph = Graph(httpx2.Response(200, json=detail))
-    out = (await call(graph, "get_event", {"id": "AAMkAGI2TG93AAA1="})).structured_content
+    out = (await call(graph, "get_event", {"id": "FAKEId0000000001="})).structured_content
     body = out["content"]["fields"]["body"]
     assert len(body) < 20_100 and "truncated" in body

@@ -2,8 +2,8 @@
   "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('ada%40example.com')/mailFolders('inbox')/messages(id,receivedDateTime,subject,from,isRead,hasAttachments,bodyPreview)",
   "value": [
     {
-      "@odata.etag": "W/\"CQAAABYAAADFake\"",
-      "id": "AAMkAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg01AAA=",
+      "@odata.etag": "W/\"FAKEetag1\"",
+      "id": "FAKEId000000000000000000000000000000000000000000000000000000000000000000021=",
       "receivedDateTime": "2026-10-24T08:30:00Z",
       "subject": "Book club on Thursday",
       "from": {
@@ -17,8 +17,8 @@
       "bodyPreview": "Hi Ada, the book club meets Thursday at 7pm."
     },
     {
-      "@odata.etag": "W/\"CQAAABYAAADFake\"",
-      "id": "AAMkAGVmMDEzMTM4LTZmYWUtNDdkNC1hMDZiLTU1OGY5OTZhYmY4OABGAAAAAADFakeMsg02AAA=",
+      "@odata.etag": "W/\"FAKEetag1\"",
+      "id": "FAKEId000000000000000000000000000000000000000000000000000000000000000000022=",
       "receivedDateTime": "2026-10-23T17:05:12Z",
       "subject": "Invoice #1042",
       "from": {

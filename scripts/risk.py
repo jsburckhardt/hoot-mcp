@@ -49,6 +49,7 @@ HIGH_FILES = frozenset(
         "tests/test_risk.py",
         "tests/test_logging.py",
         "tests/test_no_telemetry.py",
+        "tests/test_record_fixture.py",
         "tests/test_server.py",
     }
 )

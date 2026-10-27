@@ -2,8 +2,8 @@
   "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('example-user-id')/calendarView(id,subject,start,end,isAllDay,location,organizer,showAs,isCancelled,seriesMasterId,type,bodyPreview)",
   "value": [
     {
-      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw1==\"",
-      "id": "AAMkAGI2TG93AAA1=",
+      "@odata.etag": "W/\"FAKEetag1\"",
+      "id": "FAKEId0000000001=",
       "subject": "Weekly sync",
       "bodyPreview": "Agenda: status updates.",
       "start": {
@@ -18,7 +18,7 @@
       "isCancelled": false,
       "showAs": "busy",
       "type": "occurrence",
-      "seriesMasterId": "AAMkAGI2TG93AAAseriesMaster=",
+      "seriesMasterId": "FAKEId000000000000000000010=",
       "location": {
         "displayName": "Conf Room Baker",
         "locationType": "default",
@@ -32,8 +32,8 @@
       }
     },
     {
-      "@odata.etag": "W/\"ZlnW4RIAV06KYYwlrfNZvQAAKGWwbw2==\"",
-      "id": "AAMkAGI2TG93AAA2=",
+      "@odata.etag": "W/\"FAKEetag2\"",
+      "id": "FAKEId0000000002=",
       "subject": "Dentist",
       "bodyPreview": "Bring insurance card.",
       "start": {

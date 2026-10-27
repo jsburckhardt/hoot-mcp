@@ -41,6 +41,7 @@ Change = risk.Change
         ("tests/tools/fakes.py", False, "high"),
         ("tests/fixtures/graph/mail/message_injection.json", True, "high"),
         ("tests/test_llms_txt.py", False, "high"),
+        ("tests/test_record_fixture.py", True, "high"),
         ("tests/tools/test_mail.py", False, "medium"),
         ("tests/tools/test_new_case.py", True, "low"),
         ("tests/fixtures/graph/mail/new.json", True, "low"),
