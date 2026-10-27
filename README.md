@@ -12,7 +12,8 @@ Giving an agent your mailbox is risky. hoot-mcp is built to keep that risk small
   Write capabilities are designed to be opt-in, per capability, and need *both* a flag and consent.
 - **Bring your own app.** You register your own Azure app (public client, no secret); hoot ships
   no client ID and talks to nothing except Microsoft sign-in and Microsoft Graph.
-- **Tokens only in the OS keyring** (Secret Service or macOS Keychain). Plaintext/file keyrings are refused.
+- **Tokens only in the OS keyring.** Exactly three keyring backends are allowed — Secret Service,
+  libsecret (Linux) and macOS Keychain; every other backend (plaintext, file, null, Windows, third-party) is refused.
 - **Untrusted content is marked.** Every mail/calendar text field is sanitised and wrapped in an
   envelope with a random per-response nonce, plus a notice telling the agent it is data, not instructions.
 - **No telemetry**, no secrets or content in logs or errors, pinned dependencies, stdio transport only.
@@ -37,7 +38,7 @@ Calendar write (v2) is designed but not implemented; its flag is accepted and ha
 | `get_event` | Get one event including its body and attendees | `Calendars.Read` |
 | `search_events` | Find events by text within a date range | `Calendars.Read` |
 
-Limits: at most 100 items per call, date ranges up to 366 days, bodies capped at 20 000 characters
+Limits: mail tools return at most 50 messages per call; events and folders at most 100 per call; date ranges up to 366 days, bodies capped at 20 000 characters
 and other text fields at 1 000 characters (with an explicit truncation marker).
 
 ## Quick start
@@ -62,20 +63,27 @@ hoot uses an app registration that **you** own. It is free and has no secret.
 
 The client ID is not a secret, but keep it out of shared repos and screenshots anyway.
 
-### 2. Install a pinned release
+### 2. Install
 
 Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 
+**From v0.1.0 (release artifacts; see [docs/release.md](docs/release.md)):** install from the
+GitHub release with hash-pinned dependencies, as described in docs/release.md.
+
+**Today (before a release exists)** — pick one:
+
 ```sh
-# Recommended: exact, audited dependency versions.
-# Download requirements.lock from the GitHub release v0.1.0 first.
-uv tool install hoot-mcp==0.1.0 --constraints requirements.lock
+# a) From a clone, with the exact locked dependencies
+git clone https://github.com/jsburckhardt/hoot-mcp && cd hoot-mcp
+uv sync --locked
+uv run hoot --version
 
-# Alternative: from the signed git tag
-uv tool install git+https://github.com/jsburckhardt/hoot-mcp@v0.1.0
-
+# b) As a tool, pinned to a full commit SHA you have reviewed (not a branch name)
+uv tool install git+https://github.com/jsburckhardt/hoot-mcp@<full-commit-sha>
 hoot --version
 ```
+
+Option b resolves dependencies fresh (not from `uv.lock`); prefer a) if you want the audited versions.
 
 ### 3. Keyring prerequisites
 
@@ -117,7 +125,7 @@ mcp_servers:
     env:
       HOOT_CLIENT_ID: "<your-client-id>"
       HOOT_TIMEZONE: "Europe/London"                            # your IANA time zone
-      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus"  # Linux: your $DBUS_SESSION_BUS_ADDRESS
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"  # Linux: your $DBUS_SESSION_BUS_ADDRESS (`id -u` = <your-uid>)
 ```
 
 **Other stdio clients** (Claude Desktop-style `mcpServers` JSON):
@@ -131,7 +139,7 @@ mcp_servers:
       "env": {
         "HOOT_CLIENT_ID": "<your-client-id>",
         "HOOT_TIMEZONE": "Europe/London",
-        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/<your-uid>/bus"
       }
     }
   }
@@ -208,6 +216,17 @@ not a guarantee. Add something like this to your agent's system prompt:
 
 Also consider which *other* tools the same agent can reach: an agent that reads untrusted mail
 and can also send data elsewhere (web requests, other MCP servers, shell) is the riskiest combination.
+
+## Security notes
+
+- **Marking cannot stop an LLM from following injected instructions.** Read-only access can still be
+  exfiltrated through the agent's *other* tools (web fetch, send, shell, other MCP servers). Give the
+  agent that uses hoot the fewest tools possible, and require confirmation for anything that sends data.
+- **Your MCP client's logs and transcripts contain mail and calendar content** returned by hoot.
+  Protect, retain and delete them like the mailbox itself.
+- **On shared machines run `hoot logout`** when done; tokens otherwise stay in your keyring.
+- **If you suspect compromise**, revoke the app's consent at <https://account.live.com/consent/Manage>
+  (logout alone only deletes local tokens), then sign in again.
 
 ## Troubleshooting
 
