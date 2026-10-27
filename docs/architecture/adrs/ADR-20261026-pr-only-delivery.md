@@ -25,3 +25,6 @@ We will deliver every change (feature, fix, docs) via a branch and pull request;
 ## Related
 - Core-components: CC-ci
 - ADRs: —
+
+## Amendments
+- 2026-10-27 (#32): who merges is now set by risk tier (ADR-20261027-risk-tiered-review); low-tier PRs may be merged by the agent after all gates pass. PR-only delivery is unchanged.
