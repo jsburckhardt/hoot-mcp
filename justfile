@@ -53,3 +53,14 @@ verify:
     just type-check
     just test
     just build
+
+# Start the isolated dev keyring (Secret Service on a private bus) inside the devcontainer
+dev-keyring:
+    @bash .devcontainer/dev-keyring.sh
+
+# Run hoot against the dev keyring, e.g. `just live login`, `just live status`
+live *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    addr="$(bash .devcontainer/dev-keyring.sh)"
+    DBUS_SESSION_BUS_ADDRESS="$addr" uv run --locked hoot {{args}}
