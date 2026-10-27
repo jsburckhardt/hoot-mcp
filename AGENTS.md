@@ -10,7 +10,8 @@ Small, auditable stdio MCP server giving an agent access to a **personal Microso
 Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `httpx2`, `keyring`.
 
 ## Hard rules (MUST)
-1. **Never push to `main`.** One issue → one branch → one PR; the owner merges (squash).
+1. **Never push to `main`.** One issue → one branch → one PR (squash). Who approves/merges is set by the risk
+   tier from `just risk` — see `REVIEW.md` (low: agent merges after gates; medium/high: owner).
 2. **Run code only in the devcontainer:** `devcontainer up --workspace-folder .` then
    `devcontainer exec --workspace-folder . just <recipe>`. Host: git, gh, docker, devcontainer only.
 3. **Commands only via `justfile`.** `just verify-focused` while working, `just verify` before review/PR.

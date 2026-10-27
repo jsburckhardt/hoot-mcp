@@ -64,3 +64,7 @@ live *args:
     set -euo pipefail
     addr="$(bash .devcontainer/dev-keyring.sh)"
     DBUS_SESSION_BUS_ADDRESS="$addr" uv run --locked hoot {{args}}
+
+# Review tier of the current branch from changed paths (REVIEW.md); default base origin/main
+risk base="origin/main":
+    uv run --locked python scripts/risk.py {{base}}

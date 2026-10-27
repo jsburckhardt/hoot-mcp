@@ -2,7 +2,7 @@
 
 - **Status:** Adopted
 - **Type:** cross-cutting concern
-- **Owns paths:** `.github/**`
+- **Owns paths:** `.github/**`, `scripts/risk.py`, `tests/test_risk.py`, `REVIEW.md`
 - **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning
 
 ## Purpose
@@ -15,6 +15,8 @@ New work touches this component if it:
 - changes merge/branch policy
 
 ## Rules
+- MUST classify every PR with `just risk` and follow REVIEW.md for who approves/merges
+- MUST keep the PR template sections (tier, look-here, testing, revert)
 - MUST pin actions by full commit SHA
 - MUST default to `permissions: contents: read`; elevate per job only with an ADR
 - MUST use `persist-credentials: false` on checkout
