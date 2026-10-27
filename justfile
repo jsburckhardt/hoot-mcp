@@ -60,4 +60,7 @@ dev-keyring:
 
 # Run hoot against the dev keyring, e.g. `just live login`, `just live status`
 live *args:
-    DBUS_SESSION_BUS_ADDRESS="$(bash .devcontainer/dev-keyring.sh)" uv run --locked hoot {{args}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    addr="$(bash .devcontainer/dev-keyring.sh)"
+    DBUS_SESSION_BUS_ADDRESS="$addr" uv run --locked hoot {{args}}

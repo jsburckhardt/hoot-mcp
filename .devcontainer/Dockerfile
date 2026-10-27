@@ -2,7 +2,10 @@ FROM mcr.microsoft.com/devcontainers/base:ubuntu@sha256:91eff046d5c12318fc98e592
 
 # Opt-in dev keyring (ADR devcontainer-only-execution, amendment #29): installed but never started
 # unless `just dev-keyring` / `just live` is run. Isolated from the host keyring.
-RUN apt-get update \
+# apt versions are not pinned (accepted gap, ADR devcontainer-only-execution amendment #29);
+# the base image is digest-pinned and Dependabot bumps it.
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && apt-get update \
     && apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools \
     && rm -rf /var/lib/apt/lists/*
 

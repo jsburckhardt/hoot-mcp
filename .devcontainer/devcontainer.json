@@ -37,7 +37,7 @@
         "GH_PAGER": ""
     },
     "mounts": [
-        "source=hoot-dev-keyring,target=/home/vscode/.local/share/keyrings,type=volume"
+        "source=hoot-dev-keyring-${devcontainerId},target=/home/vscode/.local/share/keyrings,type=volume"
     ],
     "postCreateCommand": "just setup",
     "remoteUser": "vscode"

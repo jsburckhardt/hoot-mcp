@@ -27,7 +27,10 @@ Recipes: `setup, run, test, lint, format, format-check, type-check, build, verif
 ## Dev keyring (live testing)
 - `just dev-keyring` starts a private session bus + gnome-keyring (Secret Service) inside the container; idempotent.
 - `just live <hoot args>` runs hoot against it, e.g. `HOOT_CLIENT_ID=<id> just live login`.
-- Keyring files + dev password persist on the named volume `hoot-dev-keyring` (mounted at `~/.local/share/keyrings`).
+- Keyring files + dev password persist on the per-container named volume `hoot-dev-keyring-<devcontainerId>`
+  (mounted at `~/.local/share/keyrings`). Dev-only, not a security boundary: never store production credentials.
+- Reset (locked keyring, UID change): `docker volume ls | grep hoot-dev-keyring` → `docker volume rm <name>`, rebuild.
+- `just live` fails fast if the keyring cannot be started/unlocked; concurrent runs are serialised with `flock`.
 - MUST NOT mount the host D-Bus socket or host keyring into the container.
 
 ## Expectations & invariants
