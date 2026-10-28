@@ -38,6 +38,11 @@ build:
     rm -rf dist
     uv build
 
+# Hash-pinned runtime lock for release consumers (ADR-20261026-release-telemetry)
+export-lock:
+    mkdir -p dist
+    uv export --locked --no-dev --no-emit-project --format requirements-txt > dist/requirements.lock
+
 # Fast loop while building
 verify-focused:
     just lint

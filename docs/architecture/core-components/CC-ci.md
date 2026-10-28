@@ -2,8 +2,8 @@
 
 - **Status:** Adopted
 - **Type:** cross-cutting concern
-- **Owns paths:** `.github/**`, `scripts/risk.py`, `tests/test_risk.py`, `REVIEW.md`
-- **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning
+- **Owns paths:** `.github/**`, `scripts/risk.py`, `tests/test_risk.py`, `tests/test_workflows.py`, `REVIEW.md`, `docs/release.md` (workflows incl. `release.yml`, `publish-pypi.yml`)
+- **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning, ADR-20261026-release-telemetry
 
 ## Purpose
 Gives an independent, least-privilege verdict on every PR and guards the PR-only delivery model.
@@ -24,6 +24,13 @@ New work touches this component if it:
 - MUST use `persist-credentials: false` on checkout
 - MUST run `just verify` in the devcontainer
 - MUST NOT expose secrets to PR workflows
+- MUST keep `contents: write` only in `release.yml`'s `release` job, which runs no repo code (no checkout/devcontainer); repo code runs only in the read-only `build` job
+- MUST fail `release.yml` unless the tag is normalised PEP 440 `vX.Y.Z[aN|bN|rcN]`, equals `v<pyproject version>`, and its commit is an ancestor of `origin/main`; exactly one sdist and one wheel of that version
+- MUST NOT put `${{ … }}` expressions inside `run:` blocks; pass inputs and refs via `env:`
+- MUST publish to PyPI only via manual `publish-pypi.yml` (`workflow_dispatch`, from `main`, top-level `permissions: {}`, `id-token: write` only on the `publish` job) using trusted publishing — no tokens — and only the assets of a published GitHub Release, checksum-cross-checked against the `release.yml` build artifact for the tag's commit
+- Tag signing is advisory (not enforceable on a free private repo); the effective gate is limiting write access. Follow-ups when public/paid: environment with required reviewer, tag rulesets, immutable releases, artifact attestations
+- MUST NOT use third-party release actions; use `gh` with `github.token`
+- Agents MUST NOT create or push tags; the owner creates signed tags
 - MUST deliver changes via PR; never push to main
 
 ## Interfaces
@@ -33,6 +40,7 @@ Workflow `ci` / job `verify` (future required status check).
 - CI result equals local `just verify`
 
 ## Testing
+`tests/test_workflows.py` checks SHA pins, minimal/job-scoped permissions, no expressions in `run:` blocks, inputs via `env:`, the build/release split, the main-ancestry check and tag regex.
 Workflow runs on every PR.
 
 ## Exceptions

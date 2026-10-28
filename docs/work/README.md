@@ -22,3 +22,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261027-quiet-loggers](20261027-quiet-loggers/) | Quiet HTTP loggers in build_server | [#31](https://github.com/jsburckhardt/hoot-mcp/issues/31) | [#34](https://github.com/jsburckhardt/hoot-mcp/pull/34) |
 | [20261027-recorded-fixtures](20261027-recorded-fixtures/) | Recorded fixtures and redaction policy | [#10](https://github.com/jsburckhardt/hoot-mcp/issues/10) | [#35](https://github.com/jsburckhardt/hoot-mcp/pull/35) |
 | [20261027-readme](20261027-readme/) | README and threat model | [#11](https://github.com/jsburckhardt/hoot-mcp/issues/11) | [#36](https://github.com/jsburckhardt/hoot-mcp/pull/36) |
+| [20261027-release](20261027-release/) | Release v0.1.0 workflows | [#12](https://github.com/jsburckhardt/hoot-mcp/issues/12) | [#37](https://github.com/jsburckhardt/hoot-mcp/pull/37) |

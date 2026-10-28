@@ -22,6 +22,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--version"]) == 0
+    assert __version__ != "0+unknown"
     assert capsys.readouterr().out.strip() == f"hoot {__version__}"
 
 
