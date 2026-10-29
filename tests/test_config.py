@@ -16,6 +16,7 @@ from hoot.config import (
 GUID = "0123abcd-4567-89ef-ABCD-0123456789ab"
 
 _ALL_VARS = (
+    "HOOT_ACCOUNT",
     "HOOT_CLIENT_ID",
     "HOOT_TIMEZONE",
     "HOOT_LOG_LEVEL",
@@ -172,3 +173,27 @@ def test_require_client_id_no_leak() -> None:
 def test_config_error_not_value_error() -> None:
     assert not issubclass(ConfigError, ValueError)
     assert issubclass(ConfigError, Exception)
+
+
+# --- HOOT_ACCOUNT (#38) ------------------------------------------------------------------
+
+
+def test_account_default_is_none() -> None:
+    assert load_config({}).account is None
+    assert load_config({"HOOT_ACCOUNT": ""}).account is None
+    assert load_config({"HOOT_ACCOUNT": " work "}).account == "work"
+
+
+@pytest.mark.parametrize("name", ["personal", "work", "a", "0-x", "a" * 40])
+def test_account_valid(name: str) -> None:
+    assert load_config({"HOOT_ACCOUNT": name}).account == name
+
+
+@pytest.mark.parametrize("bad", ["Work", "wo rk", "a:b", "a/b", "../x", "-a", "a" * 41, "a.b"])
+def test_account_invalid_not_echoed(bad: str) -> None:
+    with pytest.raises(ConfigError) as exc:
+        load_config({"HOOT_ACCOUNT": bad})
+    assert "HOOT_ACCOUNT" in str(exc.value)
+    if len(bad.strip()) > 3:
+        assert bad.strip() not in str(exc.value)
+    assert exc.value.__cause__ is None

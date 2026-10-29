@@ -110,9 +110,13 @@ async def run_stdio(config: Config, granted_scopes: frozenset[str], deps: ToolDe
     """Configure stderr logging, then serve MCP over stdio until EOF.
 
     Owns the lifecycle of ``deps``: its Graph client is closed on exit (also on error).
+    The server is bound to ``config.account`` (``HOOT_ACCOUNT``; None = the unnamed
+    legacy entry) for its whole life: tokens are read only from that keyring entry,
+    tools take no account argument, and there is no fallback to another account.
     """
     try:
         setup_logging(config.log_level)
+        _log.info("bound to account %s", config.account or "(default)")
         await build_server(config, granted_scopes, deps).run_stdio_async()
     finally:
         await deps.aclose()

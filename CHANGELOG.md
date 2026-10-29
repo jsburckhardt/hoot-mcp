@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-28
+
+### Added
+- Named accounts: `hoot login|status|logout --account NAME`; one keyring entry per account
+  (`«client_id»:«account»`) plus a non-secret account index (`«client_id»/index`).
+- `HOOT_ACCOUNT` binds `hoot serve` to exactly one account (no fallback; `auth_required` names the account).
+- `hoot login --expect ADDRESS` refuses, storing nothing, if a different account signs in.
+- `hoot status` without `--account` lists every known account and its signed-in address.
+
+### Changed
+- `auth_required` tool errors of a bound server name the account (`hoot login --account NAME`).
+
+### Migration
+- No action needed: without `--account`/`HOOT_ACCOUNT` the v0.1 keyring entry is used as before.
+  To name it: `hoot login --account NAME`, then `hoot logout` (removes the unnamed entry), then set `HOOT_ACCOUNT`.
+
 ## [0.1.0] - 2026-10-27
 
 ### Added

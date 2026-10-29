@@ -18,6 +18,8 @@ FAKE_TOKEN = "SECRET-ACCESS-TOKEN-cli"  # noqa: S105 - fake
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOOT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.delenv("HOOT_ACCOUNT", raising=False)
+    monkeypatch.setattr(auth, "known_accounts", lambda config: [])  # v0.1: no named accounts
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:
@@ -45,8 +47,9 @@ def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
 def test_login_prompts_on_stderr(
     env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def fake_login(config: Config, prompt: Callable[[str], None]) -> str:
+    def fake_login(config: Config, prompt: Callable[[str], None], expect: str | None = None) -> str:
         assert config.client_id == CLIENT_ID
+        assert config.account is None and expect is None
         prompt("To sign in, open https://www.microsoft.com/link and enter the code ABCD")
         return "user@example.com"
 
@@ -210,3 +213,83 @@ def test_serve_signed_out_lists_all_mail_tools_and_closes_client(
     }  # fmt: skip
     assert closed == [True]
     assert capsys.readouterr().out == ""
+
+
+# --- named accounts (#38) -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["Work", "a:b", "../x", "a/b", "-x", "a" * 41, "x\n"])
+@pytest.mark.parametrize("cmd", ["login", "logout", "status"])
+def test_invalid_account_flag_is_usage_error_not_echoed(
+    env: None, cmd: str, bad: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([cmd, "--account", bad]) == 2
+    err = capsys.readouterr().err
+    assert "--account" in err and f"'{bad}'" not in err
+
+
+def test_login_passes_account_and_expect(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_login(config: Config, prompt: Callable[[str], None], expect: str | None) -> str:
+        seen.update(account=config.account, expect=expect)
+        return "work@example.com"
+
+    monkeypatch.setenv("HOOT_ACCOUNT", "personal")  # binds serve only; flag decides here
+    monkeypatch.setattr(auth, "login", fake_login)
+    assert main(["login", "--account", "work", "--expect", "work@example.com"]) == 0
+    assert seen == {"account": "work", "expect": "work@example.com"}
+    assert "work@example.com (work)" in capsys.readouterr().err
+    assert main(["login"]) == 0
+    assert seen == {"account": None, "expect": None}
+
+
+def test_status_lists_when_named_accounts_exist(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(auth, "known_accounts", lambda config: ["personal", "work"])
+    monkeypatch.setattr(auth, "has_legacy_entry", lambda config: False)
+
+    def fake_status(config: Config) -> auth.AuthStatus:
+        if config.account == "work":
+            raise auth.AuthError("auth_required", "work")
+        return auth.AuthStatus("personal@example.com", frozenset({"Mail.Read"}), None, ())
+
+    monkeypatch.setattr(auth, "status", fake_status)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "  personal: personal@example.com" in out and "  work: not signed in" in out
+    assert "Mail.Read" not in out
+
+
+def test_serve_bound_to_hoot_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.server
+
+    seen: list[str | None] = []
+
+    async def fake_run_stdio(config: Config, scopes: frozenset[str], deps: object) -> None:
+        seen.append(config.account)
+
+    def granted(config: Config) -> frozenset[str]:
+        seen.append(config.account)
+        return frozenset()
+
+    monkeypatch.setenv("HOOT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("HOOT_ACCOUNT", "work")
+    monkeypatch.setattr(auth, "granted_scopes", granted)
+    monkeypatch.setattr(hoot.server, "run_stdio", fake_run_stdio)
+    assert main(["serve"]) == 0
+    assert seen == ["work", "work"]
+    assert main(["serve", "--account", "personal"]) == 2  # no per-call/flag override
+
+
+def test_invalid_hoot_account_not_echoed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOOT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("HOOT_ACCOUNT", "../SECRET")
+    assert main(["serve"]) == 1
+    err = capsys.readouterr().err
+    assert "HOOT_ACCOUNT" in err and "SECRET" not in err

@@ -684,3 +684,13 @@ async def test_only_content_carries_user_text() -> None:
             assert secrets, tool
             for text in secrets:
                 assert not any(text in v for v in values), (tool, text)
+
+
+@pytest.mark.anyio
+async def test_auth_required_names_bound_account() -> None:
+    async def no_token() -> str:
+        raise RuntimeError("no account")
+
+    graph = GraphClient(no_token, "UTC", httpx2.MockTransport(lambda r: httpx2.Response(500)))
+    result = await call(ToolDeps(graph=graph, config=Config(account="work")), "list_folders", {})
+    assert result.is_error and "hoot login --account work" in result.content[0].text

@@ -28,6 +28,7 @@ from hoot.graph.validation import MAX_SEARCH_LENGTH, validate_id, validate_range
 from hoot.tools._meta import meta_datetime, meta_id, optional_id, parse_datetime
 from hoot.tools.base import Deps, Kind, ToolSpec
 from hoot.tools.deps import require_deps
+from hoot.tools.mail import auth_required_message
 
 _log = logging.getLogger(__name__)
 
@@ -287,7 +288,7 @@ def _matches(item: Mapping[str, Any], needle: str) -> bool:
 
 
 def _guard[I: BaseModel, O: BaseModel](
-    fn: Callable[[I], Awaitable[O]],
+    fn: Callable[[I], Awaitable[O]], account: str | None = None
 ) -> Callable[[I], Awaitable[O]]:
     """Surface ``GraphError`` as a tool error carrying only its fixed message."""
 
@@ -297,6 +298,8 @@ def _guard[I: BaseModel, O: BaseModel](
         except ToolError:
             raise
         except GraphError as err:
+            if err.code == "auth_required" and account is not None:
+                raise ToolError(auth_required_message(account)) from None
             raise ToolError(err.message) from None
         except Exception as exc:  # never echo exception text (may carry content)
             _log.warning("calendar tool failed: %s", type(exc).__name__)
@@ -415,7 +418,7 @@ def calendar_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             LIST_DESCRIPTION,
             ListEventsIn,
             EventsOut,
-            _guard(list_events),
+            _guard(list_events, config.account),
             CAP_CALENDAR_READ,
             Kind.READ,
             content=True,
@@ -425,7 +428,7 @@ def calendar_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             GET_DESCRIPTION,
             GetEventIn,
             GetEventOut,
-            _guard(get_event),
+            _guard(get_event, config.account),
             CAP_CALENDAR_READ,
             Kind.READ,
             content=True,
@@ -435,7 +438,7 @@ def calendar_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             SEARCH_DESCRIPTION,
             SearchEventsIn,
             SearchEventsOut,
-            _guard(search_events),
+            _guard(search_events, config.account),
             CAP_CALENDAR_READ,
             Kind.READ,
             content=True,

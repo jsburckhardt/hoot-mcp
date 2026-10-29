@@ -8,6 +8,7 @@ logged, printed or put into exception messages.
 from __future__ import annotations
 
 import asyncio
+import functools
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -63,7 +64,7 @@ def _build_app(client_id: str, cache: msal.SerializableTokenCache) -> Any:
 
 def _load_cache(config: Config) -> msal.SerializableTokenCache:
     cache = msal.SerializableTokenCache()
-    data = store.load(config.require_client_id(), config.keyring_timeout)
+    data = store.load(config.require_client_id(), config.account, config.keyring_timeout)
     if data:
         try:
             cache.deserialize(data)
@@ -74,7 +75,13 @@ def _load_cache(config: Config) -> msal.SerializableTokenCache:
 
 def _save_if_changed(config: Config, cache: msal.SerializableTokenCache) -> None:
     if cache.has_state_changed:
-        store.save(config.require_client_id(), cache.serialize(), config.keyring_timeout)
+        store.save(
+            config.require_client_id(),
+            config.account,
+            cache.serialize(),
+            config.keyring_timeout,
+            update_index=False,  # refresh: touch only this account's entry
+        )
 
 
 def _normalise(scope: str) -> str:
@@ -90,10 +97,30 @@ def _select_account(accounts: list[Any]) -> Any:
     return accounts[0]
 
 
-def login(config: Config, prompt: Callable[[str], None]) -> str | None:
-    """Run the device code flow. ``prompt`` receives only the URI + user code text.
+def _named[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
+    """Re-raise ``AuthError`` naming ``config.account`` (first argument)."""
 
-    Starts from an empty cache, so a new sign-in replaces any previous account.
+    @functools.wraps(fn)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+        try:
+            return fn(*args, **kwargs)
+        except AuthError as exc:
+            config = args[0]
+            account = config.account if isinstance(config, Config) else None
+            if account is None or exc.account is not None:
+                raise
+            raise AuthError(exc.code, account) from None
+
+    return wrapper
+
+
+@_named
+def login(config: Config, prompt: Callable[[str], None], expect: str | None = None) -> str | None:
+    """Run the device code flow for ``config.account``. ``prompt`` gets only URI + code.
+
+    Starts from an empty cache, so a new sign-in replaces the previous sign-in of
+    THAT account only. With ``expect``, the signed-in username must equal it
+    (case-insensitive) or ``account_mismatch`` is raised and nothing is stored.
     Returns the signed-in username (if MSAL reports one).
     """
     client_id = config.require_client_id()
@@ -116,17 +143,36 @@ def login(config: Config, prompt: Callable[[str], None]) -> str | None:
         raise AuthError("auth_failed") from None
     if not isinstance(result, dict) or "access_token" not in result:
         raise AuthError("login_failed")
-    store.save(client_id, cache.serialize(), config.keyring_timeout)
     claims = result.get("id_token_claims") or {}
-    username = claims.get("preferred_username") if isinstance(claims, dict) else None
-    return username if isinstance(username, str) else None
+    raw = claims.get("preferred_username") if isinstance(claims, dict) else None
+    username = raw if isinstance(raw, str) else None
+    if expect is not None and (
+        username is None or username.casefold() != expect.strip().casefold()
+    ):
+        raise AuthError("account_mismatch")  # before any keyring write
+    store.save(client_id, config.account, cache.serialize(), config.keyring_timeout)
+    return username
 
 
 def logout(config: Config) -> bool:
-    """Remove the keyring entry. Does not revoke consent (see CONSENT_URL)."""
-    return store.delete(config.require_client_id(), config.keyring_timeout)
+    """Remove the keyring entry of ``config.account`` only (and its index row).
+
+    Does not revoke consent (see CONSENT_URL).
+    """
+    return store.delete(config.require_client_id(), config.account, config.keyring_timeout)
 
 
+def known_accounts(config: Config) -> list[str]:
+    """Named accounts recorded in the non-secret keyring index (sorted)."""
+    return store.list_accounts(config.require_client_id(), config.keyring_timeout)
+
+
+def has_legacy_entry(config: Config) -> bool:
+    """True if the v0.1 default (no ``--account``) entry exists."""
+    return store.load(config.require_client_id(), None, config.keyring_timeout) is not None
+
+
+@_named
 def _acquire_silent(config: Config) -> str:
     client_id = config.require_client_id()
     scopes = request_scopes(config)
@@ -199,6 +245,7 @@ def _granted(entry: Any | None) -> frozenset[str]:
     return frozenset(_normalise(s) for s in target.split())
 
 
+@_named
 def granted_scopes(config: Config) -> frozenset[str]:
     """Scopes Microsoft granted, from the newest cached token-response ``scope``.
 
@@ -209,6 +256,7 @@ def granted_scopes(config: Config) -> frozenset[str]:
     return _granted(_newest_access_token(cache, config.require_client_id()))
 
 
+@_named
 def status(config: Config) -> AuthStatus:
     """Account, granted scopes, token expiry and warnings; reads the cache only."""
     client_id = config.require_client_id()

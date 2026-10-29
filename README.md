@@ -23,7 +23,7 @@ See the [threat model](docs/threat-model.md) for what this does and does not pro
 
 ## Status
 
-**v0.1.0** — first release: read-only mail and calendar. Linux and macOS; Windows is not supported.
+**v0.2.0** — read-only mail and calendar; [multiple named accounts](#multiple-accounts). Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
 
 ## Features
@@ -71,7 +71,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 hash-enforced dependencies:
 
 ```sh
-gh release download v0.1.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.2.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c SHA256SUMS)
 uv venv ~/.local/share/hoot-mcp/venv --python 3.12
 VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
@@ -105,7 +105,7 @@ hoot stores tokens only in a secure OS keyring and fails closed otherwise.
   provides both. On a headless machine, run `gnome-keyring-daemon` inside a D-Bus session and unlock it.
   Check with `echo $DBUS_SESSION_BUS_ADDRESS`.
 - **macOS:** the login Keychain (works out of the box).
-- **Windows:** not supported in v0.1.0.
+- **Windows:** not supported.
 
 ### 4. Sign in
 
@@ -200,6 +200,71 @@ Copilot CLI expands `${VAR}` in `env`, so the keyring bus address can come from 
 
 If the client cannot find `hoot`, use the absolute path (`which hoot`, typically `~/.local/bin/hoot`).
 
+## Multiple accounts
+
+From v0.2.0 hoot can hold several personal Microsoft accounts. Give each a name
+(1–40 characters of `a-z`, `0-9` and `-`, starting with a letter or digit) and run **one
+server per account**, bound with `HOOT_ACCOUNT`. Tools have no account argument, so an agent
+(or text inside an email) cannot switch mailboxes; a server never falls back to another account.
+
+```sh
+export HOOT_CLIENT_ID=<your-client-id>
+hoot login --account personal --expect personal@example.com   # refuses and stores nothing on a mismatch
+hoot login --account work --expect work@example.com
+hoot status                    # lists every account -> signed-in address (no tokens, no scopes)
+hoot status --account work     # scopes, token expiry, warnings for one account
+hoot logout --account work     # removes only that account's tokens
+```
+
+`--expect` guards against signing in with the wrong account in the browser (the address is
+compared case-insensitively). `login`/`status`/`logout` use only `--account`; `HOOT_ACCOUNT`
+binds `hoot serve`. Without `--account` everything uses the unnamed v0.1 account.
+
+**Hermes Agent** — two `mcp_servers` entries, one per account:
+
+```yaml
+mcp_servers:
+  hoot-personal:
+    command: "hoot"
+    args: ["serve"]
+    env:
+      HOOT_CLIENT_ID: "<your-client-id>"
+      HOOT_ACCOUNT: "personal"
+      HOOT_TIMEZONE: "Europe/London"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"
+    tools:
+      include: [list_folders, list_messages, get_message, search_messages, list_events, get_event, search_events]
+      prompts: false
+      resources: false
+  hoot-work:
+    command: "hoot"
+    args: ["serve"]
+    env:
+      HOOT_CLIENT_ID: "<your-client-id>"
+      HOOT_ACCOUNT: "work"
+      HOOT_TIMEZONE: "Europe/London"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"
+    tools:
+      include: [list_folders, list_messages, get_message, search_messages, list_events, get_event, search_events]
+      prompts: false
+      resources: false
+```
+
+If an account is not signed in, its tools return `Not signed in (account work): run
+\`hoot login --account work\``.
+
+**Migrating from v0.1.** Nothing breaks: without `HOOT_ACCOUNT`/`--account` hoot keeps using
+the v0.1 keyring entry. To move it to a named account, sign in again under the name, then remove
+the unnamed entry and set `HOOT_ACCOUNT` in your MCP client config:
+
+```sh
+hoot login --account personal --expect personal@example.com
+hoot logout                    # removes only the unnamed v0.1 entry
+```
+
+All accounts' tokens live in the same OS keyring of the same OS user: any process running as
+you can read all of them (see [docs/threat-model.md](docs/threat-model.md)).
+
 ## Configuration
 
 All configuration is via environment variables. Invalid values stop hoot with an error that names
@@ -211,7 +276,8 @@ the variable but never echoes its value.
 | `HOOT_TIMEZONE` | `UTC` | IANA time zone for event times, e.g. `Europe/Berlin` |
 | `HOOT_LOG_LEVEL` | `WARNING` | `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive; logs go to stderr) |
 | `HOOT_KEYRING_TIMEOUT` | `5` | Seconds to wait for the keyring (0.5–60) |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.1.0** (`hoot status` warns) |
+| `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.2.0** (`hoot status` warns) |
 
 Flags accept only `true` or `false` (case-insensitive); anything else is a configuration error.
 
@@ -289,7 +355,7 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 | `auth_required` — "Not signed in or session expired" | No tokens, a different `HOOT_CLIENT_ID`, or the refresh token expired or was revoked | Run `hoot login` with the same `HOOT_CLIENT_ID` the server uses, then restart the MCP client |
 | `configuration error: HOOT_TIMEZONE …` | Not a valid IANA name | Use names like `America/New_York`, not `EST` or `+10:00` |
 | Event times look shifted | `HOOT_TIMEZONE` unset (defaults to `UTC`) | Set `HOOT_TIMEZONE` in the MCP client's `env` |
-| No write tools | Expected in v0.1.0 | Calendar write is planned for v2 |
+| No write tools | Expected in v0.2.0 | Calendar write is planned for v2 |
 
 `hoot status` shows the account, granted scopes, token expiry and warnings; it never prints tokens.
 `HOOT_LOG_LEVEL=DEBUG` gives more detail on stderr (still no tokens or content).
