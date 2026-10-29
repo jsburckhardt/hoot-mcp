@@ -16,3 +16,6 @@ Status: done
 | 10 | README migration removes legacy before checking; `auth_required_message` duplicated via mail import | README: `hoot status --account personal` before `hoot logout`. `auth_required_message`/`AUTH_REQUIRED_MESSAGE` moved to `hoot.tools.base`, imported by mail and calendar (test asserts the same object). |
 
 Not applied: none. Gates (devcontainer): `uv lock --check`, format-check, lint, mypy, tests (1008 passed), build — all green; `git diff --check` clean on host.
+
+## Round 2
+No blockers/majors. Accepted residual: cross-process logout vs refresh check-then-write window (keyring has no compare-and-set); index staleness under concurrent logins (documented; `login --account` repairs).
