@@ -75,6 +75,8 @@ def _load_cache(config: Config) -> msal.SerializableTokenCache:
 
 def _save_if_changed(config: Config, cache: msal.SerializableTokenCache) -> None:
     if cache.has_state_changed:
+        # Only if the entry still exists (checked in the same keyring call):
+        # a refresh racing `hoot logout` must not resurrect it -> auth_required.
         store.save(
             config.require_client_id(),
             config.account,
@@ -168,8 +170,17 @@ def known_accounts(config: Config) -> list[str]:
 
 
 def has_legacy_entry(config: Config) -> bool:
-    """True if the v0.1 default (no ``--account``) entry exists."""
+    """True if the v0.1 default (no ``--account``) entry exists.
+
+    Presence check only: the loaded cache is compared with None and dropped at
+    once, never parsed, kept or returned.
+    """
     return store.load(config.require_client_id(), None, config.keyring_timeout) is not None
+
+
+def index_unreadable(config: Config) -> bool:
+    """True if the account index exists but is corrupt/empty (named entries may exist)."""
+    return store.index_unreadable(config.require_client_id(), config.keyring_timeout)
 
 
 @_named

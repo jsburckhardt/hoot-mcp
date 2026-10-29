@@ -9,7 +9,7 @@ Status: done
   `known_accounts`, `has_legacy_entry`; `_named` re-raises `AuthError` with the account.
 - `src/hoot/auth/errors.py`: `AuthError(code, account=None)`; new code `account_mismatch`.
 - `src/hoot/cli.py`: `--account` (login/logout/status), `--expect` (login); status listing; handlers take args.
-- `src/hoot/tools/{mail,calendar}.py`: `auth_required_message(account)` for bound servers.
+- `src/hoot/tools/base.py`: shared `auth_required_message(account)` used by mail and calendar tools.
 - `src/hoot/server.py`: logs the bound account name at INFO; docstring states the binding.
 - Tests: `tests/auth/test_accounts.py` (new), additions in tests/test_cli.py, tests/test_config.py,
   tests/tools/test_mail.py, tests/tools/test_calendar.py.

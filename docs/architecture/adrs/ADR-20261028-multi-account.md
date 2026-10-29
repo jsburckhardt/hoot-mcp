@@ -27,8 +27,13 @@ We will:
   life of the process: only that entry is read; token-refresh write-backs touch only that entry
   (not even the index); a missing entry is `auth_required` naming the account
   (`hoot login --account NAME`). There is **no fallback** to the legacy entry or any other account,
-  and `serve` has no `--account` flag. `login`/`logout`/`status` use only `--account` (they ignore
-  `HOOT_ACCOUNT`) so a shell variable cannot silently redirect a sign-in or sign-out.
+  and `serve` has no `--account` flag. A refresh write-back happens only if the entry still exists
+  (checked in the same keyring worker call); after a concurrent `hoot logout` the write is dropped
+  and the call fails `auth_required`, so a logged-out account is never resurrected.
+  `login`/`logout`/`status` use only `--account`: they neither parse nor validate `HOOT_ACCOUNT`
+  (a malformed value cannot break them) so a shell variable cannot silently redirect a sign-in or
+  sign-out; when it is set and differs from `--account` they print a stderr warning naming both
+  accounts (an invalid value is shown as `(invalid name)`, never echoed).
 - `hoot login --account NAME --expect ADDRESS` refuses with `account_mismatch` — storing nothing,
   index unchanged — unless the signed-in `preferred_username` equals `ADDRESS` case-insensitively
   (a missing username is a mismatch).
@@ -51,6 +56,13 @@ We will:
   login/logout; v0.1 setups keep working unchanged.
 - Negative / trade-offs: one server process per account; the index can go stale if keyring entries are
   edited by hand (`hoot logout --account NAME` cleans it; stale rows show `not signed in`).
+  The index read-modify-write is not atomic across processes: two `hoot login --account` runs at the
+  same moment can overwrite each other's row. Login mitigates this by re-reading the index after
+  writing its entry and merging its name back in (one retry); a row that is still lost — or an index
+  that is missing or corrupt — is repaired by the next `hoot login --account NAME` for that name.
+  The keyring cannot be enumerated portably, so `hoot status` cannot list named entries the index
+  does not know: if the index exists but is unreadable it says so and points to
+  `hoot status --account NAME` and `hoot login --account NAME`.
   All entries belong to the same OS user — this is not isolation against same-user processes.
 - Follow-ups: none.
 

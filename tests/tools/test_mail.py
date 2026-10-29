@@ -18,9 +18,9 @@ from hoot.graph import GraphClient, GraphError
 from hoot.server import build_server
 from hoot.tools import CAPABILITIES, Kind
 from hoot.tools._meta import is_valid_id
+from hoot.tools.base import AUTH_REQUIRED_MESSAGE, auth_required_message
 from hoot.tools.deps import ToolDeps, make_deps
 from hoot.tools.mail import (
-    AUTH_REQUIRED_MESSAGE,
     decode_cursor,
     encode_cursor,
     html_to_text,
@@ -694,3 +694,14 @@ async def test_auth_required_names_bound_account() -> None:
     graph = GraphClient(no_token, "UTC", httpx2.MockTransport(lambda r: httpx2.Response(500)))
     result = await call(ToolDeps(graph=graph, config=Config(account="work")), "list_folders", {})
     assert result.is_error and "hoot login --account work" in result.content[0].text
+
+
+def test_auth_required_message_is_shared_by_mail_and_calendar() -> None:
+    import hoot.tools.calendar as calendar_mod
+    import hoot.tools.mail as mail_mod
+
+    assert vars(mail_mod)["auth_required_message"] is auth_required_message
+    assert vars(calendar_mod)["auth_required_message"] is auth_required_message
+    assert auth_required_message("work") == (
+        "Not signed in (account work): run `hoot login --account work`"
+    )

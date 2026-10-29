@@ -147,8 +147,13 @@ def _parse_flag(env: Mapping[str, str], name: str) -> bool:
     raise ConfigError(f"{name} must be 'true' or 'false'")
 
 
-def load_config(env: Mapping[str, str] | None = None) -> Config:
-    """Load and validate configuration from ``env`` (default: ``os.environ``)."""
+def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = True) -> Config:
+    """Load and validate configuration from ``env`` (default: ``os.environ``).
+
+    ``parse_account=False`` ignores ``HOOT_ACCOUNT`` entirely (``account=None``):
+    only ``serve`` is bound by it, so a malformed value must not break
+    ``login``/``logout``/``status``.
+    """
     source: Mapping[str, str] = os.environ if env is None else env
     return Config(
         client_id=_parse_client_id(source),
@@ -156,7 +161,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         log_level=_parse_log_level(source),
         keyring_timeout=_parse_keyring_timeout(source),
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
-        account=_parse_account(source),
+        account=_parse_account(source) if parse_account else None,
     )
 
 

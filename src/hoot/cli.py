@@ -11,12 +11,21 @@ printed. Interactive output (device-code prompt, errors) goes to stderr.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import replace
 
 from hoot import __version__, auth
-from hoot.config import ACCOUNT_RULE, Config, ConfigError, load_config, validate_account
+from hoot.config import (
+    ACCOUNT_RE,
+    ACCOUNT_RULE,
+    ENV_ACCOUNT,
+    Config,
+    ConfigError,
+    load_config,
+    validate_account,
+)
 from hoot.logging import setup_logging
 
 EXIT_OK = 0
@@ -35,10 +44,21 @@ def _cmd_login(config: Config, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _logout_label(config: Config) -> str | None:
+    """Account name for messages; ``(default)`` for the unnamed one once named ones exist."""
+    if config.account is not None:
+        return config.account
+    try:
+        return DEFAULT_LABEL if auth.known_accounts(config) else None
+    except auth.AuthError:
+        return None
+
+
 def _cmd_logout(config: Config, args: argparse.Namespace) -> int:
     removed = auth.logout(config)
-    who = f" ({config.account})" if config.account else ""
-    print(f"Signed out{who} (local token cache removed)." if removed else f"Not signed in{who}.")
+    label = _logout_label(config)
+    who = f" (account {label})" if label else ""
+    print(f"Signed out{who}: local token cache removed." if removed else f"Not signed in{who}.")
     print(f"To revoke consent, visit {auth.CONSENT_URL}")
     return EXIT_OK
 
@@ -75,6 +95,8 @@ def _cmd_status(config: Config, args: argparse.Namespace) -> int:
         if names:  # named accounts exist: list them all
             return _status_list(config, names)
         # v0.1 behaviour: only the unnamed (legacy) account -> detailed status
+        if auth.index_unreadable(config):
+            print(INDEX_NOTE)
     st = auth.status(config)
     login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
     if st.username is None and not st.granted_scopes:
@@ -103,6 +125,27 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
 # only binds `serve`.
 ACCOUNT_COMMANDS = frozenset({"login", "logout", "status"})
 DEFAULT_LABEL = "(default)"
+INDEX_NOTE = (
+    "Note: the account index is unreadable, so named accounts cannot be listed "
+    "(the keyring cannot be enumerated). Check one with `hoot status --account NAME`; "
+    "`hoot login --account NAME` repairs the index."
+)
+
+
+def _warn_hoot_account(command: str, account: str | None) -> None:
+    """Stderr warning when HOOT_ACCOUNT differs from --account (it binds only `serve`).
+
+    Prints account names only, and never the raw value of an invalid HOOT_ACCOUNT.
+    """
+    raw = (os.environ.get(ENV_ACCOUNT) or "").strip()
+    if not raw or raw == account:
+        return
+    env_name = raw if ACCOUNT_RE.fullmatch(raw) else "(invalid name)"
+    target = f"--account {account}" if account else f"the {DEFAULT_LABEL} account"
+    _err(
+        f"hoot: warning: {ENV_ACCOUNT}={env_name} is ignored by `hoot {command}` "
+        f"(it binds only `hoot serve`); using {target}."
+    )
 
 
 def _cmd_serve(config: Config, args: argparse.Namespace) -> int:
@@ -172,9 +215,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         return EXIT_USAGE
     try:
-        config = load_config()
-        if args.command in ACCOUNT_COMMANDS:
-            config = replace(config, account=args.account)
+        if args.command in ACCOUNT_COMMANDS:  # HOOT_ACCOUNT binds only `serve`
+            _warn_hoot_account(args.command, args.account)
+            config = replace(load_config(parse_account=False), account=args.account)
+        else:
+            config = load_config()
         return COMMANDS[args.command][1](config, args)
     except ConfigError as exc:  # messages name variables, never values
         _err(f"hoot: configuration error: {exc}")

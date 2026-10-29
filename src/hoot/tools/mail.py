@@ -33,7 +33,7 @@ from hoot.tools._meta import (
     optional_id,
     parse_datetime,
 )
-from hoot.tools.base import Deps, Kind, ToolSpec
+from hoot.tools.base import Deps, Kind, ToolSpec, auth_required_message
 from hoot.tools.deps import require_deps
 
 _log = logging.getLogger(__name__)
@@ -62,14 +62,6 @@ DEFAULT_LIST: Final = 20
 MAX_FOLDERS: Final = 100
 MAX_CHILD_PARENTS: Final = 20
 MAX_RECIPIENTS: Final = 50
-AUTH_REQUIRED_MESSAGE: Final = "Not signed in: run `hoot login`"
-
-
-def auth_required_message(account: str | None) -> str:
-    """Fixed sign-in hint; names the bound account (validated name) when there is one."""
-    if account is None:
-        return AUTH_REQUIRED_MESSAGE
-    return f"Not signed in (account {account}): run `hoot login --account {account}`"
 
 
 FOLDER_SELECT: Final = (

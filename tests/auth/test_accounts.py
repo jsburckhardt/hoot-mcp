@@ -18,7 +18,6 @@ from auth.fakes import (
     FakeMSAL,
     MemoryKeyring,
     seed_cache,
-    signed_in,
 )
 from hoot.auth import AuthError, get_access_token, known_accounts, login, logout, status
 from hoot.cli import main
@@ -29,6 +28,7 @@ INDEX = (SERVICE, f"{CLIENT_ID}/index")
 LEGACY = (SERVICE, CLIENT_ID)
 PERSONAL_ADDR = "personal@example.com"
 WORK_ADDR = "work@example.com"
+REFRESHED = "SECRET-AT-uid-w-refreshed"
 
 BAD_NAMES = [
     "",
@@ -53,9 +53,15 @@ def key(account: str) -> tuple[str, str]:
     return (SERVICE, f"{CLIENT_ID}:{account}")
 
 
-def seed_account(backend: MemoryKeyring, account: str | None, username: str, uid: str) -> None:
+def access_token_of(uid: str) -> str:
+    return f"SECRET-AT-{uid}"
+
+
+def seed_account(
+    backend: MemoryKeyring, account: str | None, username: str, uid: str, **kwargs: Any
+) -> None:
     cache = msal.SerializableTokenCache()
-    seed_cache(cache, uid=uid, username=username)
+    seed_cache(cache, uid=uid, username=username, access_token=access_token_of(uid), **kwargs)
     backend.store[LEGACY if account is None else key(account)] = cache.serialize()
     if account is not None:
         names = set(json.loads(backend.store.get(INDEX, "[]"))) | {account}
@@ -178,6 +184,36 @@ def test_logout_cleans_stale_index_row(config: Config, mem_keyring: MemoryKeyrin
     assert json.loads(mem_keyring.store[INDEX]) == ["work"]
 
 
+def test_login_repairs_corrupt_or_missing_index(
+    config: Config, fake_msal: FakeMSAL, mem_keyring: MemoryKeyring
+) -> None:
+    seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
+    mem_keyring.store[INDEX] = "not json"
+    login(with_account(config, "work"), lambda _m: None)
+    assert mem_keyring.store[INDEX] == json.dumps(["work"])  # personal is re-added on its login
+    del mem_keyring.store[INDEX]
+    login(with_account(config, "personal"), lambda _m: None)
+    assert json.loads(mem_keyring.store[INDEX]) == ["personal"]
+
+
+def test_login_re_merges_index_overwritten_by_concurrent_login(
+    config: Config, fake_msal: FakeMSAL, mem_keyring: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
+    original_set = mem_keyring.set_password
+    raced: list[bool] = []
+
+    def racing_set(service: str, username: str, password: str) -> None:
+        original_set(service, username, password)
+        if username == store.index_name(CLIENT_ID) and not raced:
+            raced.append(True)  # another `hoot login` writes its stale view
+            original_set(service, username, json.dumps(["other", "personal"]))
+
+    monkeypatch.setattr(mem_keyring, "set_password", racing_set)
+    login(with_account(config, "work"), lambda _m: None)
+    assert json.loads(mem_keyring.store[INDEX]) == ["other", "personal", "work"]
+
+
 def test_corrupt_index_is_ignored_and_never_trusted(
     config: Config, mem_keyring: MemoryKeyring
 ) -> None:
@@ -236,25 +272,79 @@ def test_bound_account_missing_is_auth_required_naming_it(
     assert seen == [f"{CLIENT_ID}:work"]  # no fallback to legacy or other accounts
 
 
+def cached_accounts(raw: str) -> list[dict[str, Any]]:
+    cache = msal.SerializableTokenCache()
+    cache.deserialize(raw)
+    return list(cache.search(msal.TokenCache.CredentialType.ACCOUNT))
+
+
+def test_bound_account_returns_its_own_cached_token(
+    config: Config, fake_msal: FakeMSAL, mem_keyring: MemoryKeyring
+) -> None:
+    seed_account(mem_keyring, None, "legacy@example.com", "uid-l")
+    seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
+    seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
+    tokens = {
+        name: asyncio.run(get_access_token(with_account(config, name)))
+        for name in (None, "personal", "work")
+    }
+    assert tokens == {
+        None: access_token_of("uid-l"),
+        "personal": access_token_of("uid-p"),
+        "work": access_token_of("uid-w"),
+    }
+    assert fake_msal.refreshes == 0
+
+
 def test_bound_account_reads_and_writes_only_its_entry(
     config: Config, fake_msal: FakeMSAL, mem_keyring: MemoryKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    signed_in(mem_keyring)  # legacy entry
+    seed_account(mem_keyring, None, "legacy@example.com", "uid-l")
     seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
-    seed_account(
-        mem_keyring,
-        "work",
-        WORK_ADDR,
-        "uid-w",
-    )
+    seed_account(mem_keyring, "work", WORK_ADDR, "uid-w", expires_in=60)  # -> refresh
     others = {k: v for k, v in mem_keyring.store.items() if k != key("work")}
     fake_msal.silent_mode = "refresh"  # forces a cache write-back
+    fake_msal.refresh_token_value = REFRESHED
     seen = record_reads(monkeypatch, mem_keyring)
-    assert asyncio.run(get_access_token(with_account(config, "work"))) == ACCESS_TOKEN
+    token = asyncio.run(get_access_token(with_account(config, "work")))
+    assert token == REFRESHED
     assert fake_msal.refreshes == 1
     assert set(seen) <= {f"{CLIENT_ID}:work", f"set:{CLIENT_ID}:work"}
     assert f"set:{CLIENT_ID}:work" in seen
     assert {k: v for k, v in mem_keyring.store.items() if k != key("work")} == others
+    accounts = cached_accounts(mem_keyring.store[key("work")])
+    assert len(accounts) == 1  # the refresh kept the one account, did not add another
+    assert accounts[0]["home_account_id"].startswith("uid-w.")
+    assert accounts[0]["username"] == WORK_ADDR
+    assert status(with_account(config, "work")).username == WORK_ADDR
+
+
+def test_refresh_after_logout_does_not_resurrect_entry(
+    config: Config, fake_msal: FakeMSAL, mem_keyring: MemoryKeyring
+) -> None:
+    seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
+    seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
+    fake_msal.silent_mode = "refresh"
+    # `hoot logout --account work` lands while the server is refreshing
+    fake_msal.before_refresh = lambda: logout(with_account(config, "work"))
+    with pytest.raises(AuthError) as exc:
+        asyncio.run(get_access_token(with_account(config, "work")))
+    assert exc.value.code == "auth_required"
+    assert "hoot login --account work" in str(exc.value)
+    assert key("work") not in mem_keyring.store
+    assert json.loads(mem_keyring.store[INDEX]) == ["personal"]
+
+
+def test_refresh_write_back_requires_existing_entry(
+    config: Config, mem_keyring: MemoryKeyring
+) -> None:
+    with pytest.raises(AuthError) as exc:
+        store.save(CLIENT_ID, "work", "{}", 0.5, update_index=False)
+    assert exc.value.code == "auth_required"
+    assert mem_keyring.store == {}
+    with pytest.raises(AuthError):
+        store.save(CLIENT_ID, None, "{}", 0.5, update_index=False)
+    assert mem_keyring.store == {}
 
 
 def test_legacy_server_never_reads_named_entries(
@@ -331,6 +421,74 @@ def test_cli_logout_account(
     seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
     seed_account(mem_keyring, "personal", PERSONAL_ADDR, "uid-p")
     assert main(["logout", "--account", "work"]) == 0
-    assert "Signed out (work)" in capsys.readouterr().out
+    assert "Signed out (account work): local token cache removed." in capsys.readouterr().out
     assert set(mem_keyring.store) == {key("personal"), INDEX}
     assert json.loads(mem_keyring.store[INDEX]) == ["personal"]
+
+
+def test_status_notes_unreadable_index(
+    cli_env: None, mem_keyring: MemoryKeyring, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_account(mem_keyring, None, "legacy@example.com", "uid-l")
+    seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
+    mem_keyring.store[INDEX] = "{corrupt"
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "account index is unreadable" in out and "hoot login --account NAME" in out
+    assert "Account: legacy@example.com" in out
+    del mem_keyring.store[INDEX]  # no index at all: plain v0.1 output
+    assert main(["status"]) == 0
+    assert "unreadable" not in capsys.readouterr().out
+
+
+def test_cli_logout_names_default_when_named_accounts_exist(
+    cli_env: None, mem_keyring: MemoryKeyring, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed_account(mem_keyring, None, "legacy@example.com", "uid-l")
+    seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
+    assert main(["logout"]) == 0
+    assert "Signed out (account (default)): local token cache removed." in capsys.readouterr().out
+    assert main(["logout"]) == 0
+    assert "Not signed in (account (default))." in capsys.readouterr().out
+    assert main(["logout", "--account", "work"]) == 0
+    assert "Signed out (account work)" in capsys.readouterr().out
+    assert main(["logout"]) == 0  # no named accounts left: v0.1 wording
+    assert capsys.readouterr().out.startswith("Not signed in.")
+
+
+@pytest.mark.parametrize("command", [["status"], ["logout"], ["login"]])
+def test_malformed_hoot_account_does_not_break_account_commands(
+    cli_env: None,
+    fake_msal: FakeMSAL,
+    mem_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+) -> None:
+    monkeypatch.setenv("HOOT_ACCOUNT", "../SECRET")
+    assert main(command) == 0
+    err = capsys.readouterr().err
+    assert "configuration error" not in err
+    assert "HOOT_ACCOUNT=(invalid name) is ignored" in err and "SECRET" not in err
+    assert main(["serve"]) == 1  # serve still validates it
+    assert "configuration error" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["status", "logout", "login"])
+def test_warns_when_hoot_account_differs_from_flag(
+    cli_env: None,
+    fake_msal: FakeMSAL,
+    mem_keyring: MemoryKeyring,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    monkeypatch.setenv("HOOT_ACCOUNT", "work")
+    assert main([command]) == 0
+    err = capsys.readouterr().err
+    assert f"HOOT_ACCOUNT=work is ignored by `hoot {command}`" in err
+    assert "using the (default) account" in err
+    assert main([command, "--account", "personal"]) == 0
+    assert "using --account personal" in capsys.readouterr().err
+    assert main([command, "--account", "work"]) == 0
+    assert "warning" not in capsys.readouterr().err

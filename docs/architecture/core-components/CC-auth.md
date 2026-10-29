@@ -24,8 +24,8 @@ New work touches this component if it:
 - MUST run keyring calls one at a time on a worker bounded by `keyring_timeout`; while a timed-out call is still running every new call fails fast (`keyring_unavailable`), so no stale write lands after a newer one
 - MUST support exactly one cached account per keyring entry; `login` starts from an empty cache (replaces the previous sign-in of that account only)
 - MUST keep one keyring entry per (client id, account): legacy `«client_id»` (no account), named `«client_id»:«account»`, non-secret index `«client_id»/index` (JSON list of sorted unique names). Account names match `^[a-z0-9][a-z0-9-]{0,39}$`, re-checked in `store.entry_name`
-- MUST read/write only `config.account`'s entry for silent acquisition, status and granted scopes — no fallback to another entry; refresh write-backs do not touch the index
-- MUST update the index in the same keyring worker call as the login save / logout delete; MUST drop malformed index data and invalid names on read
+- MUST read/write only `config.account`'s entry for silent acquisition, status and granted scopes — no fallback to another entry; refresh write-backs do not touch the index and write only if the entry still exists (same worker call), else `auth_required` — never resurrecting a logged-out account
+- MUST update the index in the same keyring worker call as the login save / logout delete; login re-reads and merges after writing its entry (repairs a missing/corrupt index); MUST drop malformed index data and invalid names on read
 - `login(..., expect=ADDRESS)` MUST compare case-insensitively and store nothing (no entry, no index write) on mismatch
 - Token refresh is serialised within ONE process only (asyncio lock per loop + keyring busy lock). There is no cross-process file lock: running `hoot login` while a server refreshes, or two servers with the same client id, can lose the last write; re-run `hoot login` if that happens
 - MUST keep `enable_pii_log=False`
@@ -35,9 +35,9 @@ Package `hoot.auth` (as built in #6):
 - `login(config, prompt: Callable[[str], None]) -> str | None` — device code flow; `prompt` gets only "open «URI» and enter the code «code»"; returns username.
 - `login(config, prompt, expect=None)` — signs in `config.account` (None = legacy entry); with `expect`, `preferred_username` must equal it case-insensitively (missing → mismatch) else `account_mismatch`, nothing stored.
 - `logout(config) -> bool` — deletes `config.account`'s keyring entry (service `hoot-mcp`) and its index row; False if no entry. Consent is not revoked (`CONSENT_URL`).
-- `known_accounts(config) -> list[str]` — validated names from the index; `has_legacy_entry(config) -> bool`.
+- `known_accounts(config) -> list[str]` — validated names from the index; `has_legacy_entry(config) -> bool` (presence check only, the value is discarded); `index_unreadable(config) -> bool` (index exists but yields no valid name).
 - `AuthError(code, account=None)` — with an account the message is prefixed `[account NAME]` and says `hoot login --account NAME`. `login`/`status`/`granted_scopes`/silent acquisition re-raise with `config.account`.
-- `store`: `entry_name(client_id, account)`, `index_name(client_id)`, `load/save/delete(client_id, account, ...)`, `list_accounts(client_id, timeout)`.
+- `store`: `entry_name(client_id, account)`, `index_name(client_id)`, `load/save/delete(client_id, account, ...)`, `list_accounts(client_id, timeout)`, `index_unreadable(client_id, timeout)`.
 - `status(config) -> AuthStatus(username, granted_scopes, expires_at, warnings)` — reads the cache only (no network); scopes and expiry come from the newest AccessToken entry matching the single account's `home_account_id`/`environment`/`realm`. More than one cached account → `auth_required`. Warnings: `HOOT_ALLOW_CALENDAR_WRITE` set but inert in v1; granted scopes exceed enabled ones (links https://account.live.com/consent/Manage).
 - `async get_access_token(config) -> str` — `acquire_token_silent` via `asyncio.to_thread` under one `asyncio.Lock` per event loop; cache written back only if `has_state_changed`. Account selection: exactly one cached account, else `auth_required`.
 - `granted_scopes(config) -> frozenset[str]` — newest matching entry (as `status`), from the token response `scope` as MSAL stores it (AccessToken entry `target`); `https://graph.microsoft.com/` prefix stripped.

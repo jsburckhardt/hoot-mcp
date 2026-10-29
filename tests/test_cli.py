@@ -20,6 +20,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOOT_CLIENT_ID", CLIENT_ID)
     monkeypatch.delenv("HOOT_ACCOUNT", raising=False)
     monkeypatch.setattr(auth, "known_accounts", lambda config: [])  # v0.1: no named accounts
+    monkeypatch.setattr(auth, "index_unreadable", lambda config: False)
 
 
 def test_version(capsys: pytest.CaptureFixture[str]) -> None:

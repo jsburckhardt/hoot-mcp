@@ -26,9 +26,8 @@ from hoot.graph.errors import GraphError
 from hoot.graph.query import Query
 from hoot.graph.validation import MAX_SEARCH_LENGTH, validate_id, validate_range
 from hoot.tools._meta import meta_datetime, meta_id, optional_id, parse_datetime
-from hoot.tools.base import Deps, Kind, ToolSpec
+from hoot.tools.base import Deps, Kind, ToolSpec, auth_required_message
 from hoot.tools.deps import require_deps
-from hoot.tools.mail import auth_required_message
 
 _log = logging.getLogger(__name__)
 

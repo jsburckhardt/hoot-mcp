@@ -259,6 +259,7 @@ the unnamed entry and set `HOOT_ACCOUNT` in your MCP client config:
 
 ```sh
 hoot login --account personal --expect personal@example.com
+hoot status --account personal # confirm the new entry is signed in BEFORE removing the old one
 hoot logout                    # removes only the unnamed v0.1 entry
 ```
 

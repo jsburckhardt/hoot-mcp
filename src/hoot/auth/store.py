@@ -137,13 +137,17 @@ def _parse_index(raw: str | None) -> list[str]:
     return sorted({n for n in data if isinstance(n, str) and valid_account(n)})
 
 
+def _index_is_clean(backend: KeyringBackend, client_id: str, names: list[str]) -> bool:
+    """True if the stored index is exactly the canonical JSON of ``names``."""
+    return backend.get_password(SERVICE, index_name(client_id)) == json.dumps(names)
+
+
 def _write_index(backend: KeyringBackend, client_id: str, names: list[str]) -> None:
-    current = _parse_index(backend.get_password(SERVICE, index_name(client_id)))
-    if current == names:
-        return
+    raw = backend.get_password(SERVICE, index_name(client_id))
     if names:
-        backend.set_password(SERVICE, index_name(client_id), json.dumps(names))
-    elif backend.get_password(SERVICE, index_name(client_id)) is not None:
+        if raw != json.dumps(names):  # also rewrites a corrupt index
+            backend.set_password(SERVICE, index_name(client_id), json.dumps(names))
+    elif raw is not None:
         backend.delete_password(SERVICE, index_name(client_id))
 
 
@@ -159,16 +163,30 @@ def save(
     """Store the cache of ``account``; a named account is added to the index.
 
     Token refresh write-backs pass ``update_index=False`` so a running server
-    touches nothing but its own entry.
+    touches nothing but its own entry, and only if that entry still exists:
+    the existence check and the write happen in the same keyring worker call,
+    so a refresh racing ``hoot logout`` never resurrects the entry (the write is
+    dropped and ``auth_required`` raised instead).
+
+    Login (``update_index=True``) re-reads the index AFTER writing the entry and
+    merges its name in (repairing a missing/corrupt index); a second re-read
+    re-merges once if a concurrent ``hoot login`` overwrote it in between. Hand
+    edits or more than two racing writers can still leave it stale
+    (ADR-20261028-multi-account, Consequences).
     """
     name = entry_name(client_id, account)
 
     def _save() -> None:
         backend = _secure_keyring()
+        if not update_index and backend.get_password(SERVICE, name) is None:
+            raise AuthError("auth_required")  # logged out meanwhile: drop the write
         backend.set_password(SERVICE, name, data)
         if account is not None and update_index:
-            names = _parse_index(backend.get_password(SERVICE, index_name(client_id)))
-            _write_index(backend, client_id, sorted({*names, account}))
+            for _ in range(2):
+                names = _parse_index(backend.get_password(SERVICE, index_name(client_id)))
+                if account in names and _index_is_clean(backend, client_id, names):
+                    break
+                _write_index(backend, client_id, sorted({*names, account}))
 
     _run_with_timeout(_save, timeout)
 
@@ -188,6 +206,20 @@ def delete(client_id: str, account: str | None, timeout: float) -> bool:
         return existed
 
     return _run_with_timeout(_delete, timeout)
+
+
+def index_unreadable(client_id: str, timeout: float) -> bool:
+    """True if an index entry exists but yields no valid name (corrupt or emptied).
+
+    The keyring cannot be enumerated portably, so named entries may still exist;
+    ``hoot login --account NAME`` repairs the index.
+    """
+
+    def _check() -> bool:
+        raw = _secure_keyring().get_password(SERVICE, index_name(client_id))
+        return raw is not None and not _parse_index(raw)
+
+    return _run_with_timeout(_check, timeout)
 
 
 def list_accounts(client_id: str, timeout: float) -> list[str]:
