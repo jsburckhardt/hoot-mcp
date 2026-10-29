@@ -7,7 +7,7 @@ import json
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -113,6 +113,8 @@ class FakeMSAL:
         self.silent_error = "invalid_grant"
         self.silent_delay = 0.0
         self.refreshes = 0
+        self.refresh_token_value: str | None = None  # access token a refresh returns
+        self.before_refresh: Callable[[], object] | None = None  # e.g. a racing logout
         self.silent_calls = 0
         self.active = 0
         self.max_active = 0
@@ -183,8 +185,14 @@ class FakeApp:
             if mode == "cache" and fresh:
                 return {"access_token": fresh[0]["secret"], "expires_in": 3000}
             ctl.refreshes += 1
-            seed_cache(self.cache)
-            return {"access_token": ACCESS_TOKEN, "scope": DEFAULT_SCOPE, "expires_in": 3600}
+            if ctl.before_refresh is not None:
+                ctl.before_refresh()
+            # A real refresh keeps the signed-in account: same uid and username.
+            uid = str(account.get("home_account_id", "uid-1.x")).split(".")[0]
+            username = str(account.get("username", USERNAME))
+            token = ctl.refresh_token_value or ACCESS_TOKEN
+            seed_cache(self.cache, uid=uid, username=username, access_token=token)
+            return {"access_token": token, "scope": DEFAULT_SCOPE, "expires_in": 3600}
         finally:
             with ctl._guard:
                 ctl.active -= 1

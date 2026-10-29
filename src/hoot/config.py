@@ -17,6 +17,7 @@ ENV_TIMEZONE = "HOOT_TIMEZONE"
 ENV_LOG_LEVEL = "HOOT_LOG_LEVEL"
 ENV_KEYRING_TIMEOUT = "HOOT_KEYRING_TIMEOUT"
 ENV_ALLOW_CALENDAR_WRITE = "HOOT_ALLOW_CALENDAR_WRITE"
+ENV_ACCOUNT = "HOOT_ACCOUNT"
 
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR"})
 DEFAULT_TIMEZONE = "UTC"
@@ -40,6 +41,9 @@ ALWAYS_SCOPES = frozenset({"offline_access"})
 _GUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+# ADR-20261028-multi-account: lowercase, digits, '-'; no ':', '/', '.', spaces.
+ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+ACCOUNT_RULE = "1-40 characters of a-z, 0-9 and '-', starting with a letter or digit"
 _TIMEOUT_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 
 
@@ -54,6 +58,7 @@ class Config:
     log_level: str = DEFAULT_LOG_LEVEL
     keyring_timeout: float = DEFAULT_KEYRING_TIMEOUT
     allow_calendar_write: bool = False
+    account: str | None = None  # None = legacy/default keyring entry
 
     def require_client_id(self) -> str:
         if self.client_id is None:
@@ -114,6 +119,22 @@ def _parse_keyring_timeout(env: Mapping[str, str]) -> float:
     return seconds
 
 
+def validate_account(value: str) -> str:
+    """Return ``value`` if it is a valid account name, else ``ConfigError`` (no echo)."""
+    if ACCOUNT_RE.fullmatch(value) is None:
+        raise ConfigError(f"account name must be {ACCOUNT_RULE}")
+    return value
+
+
+def _parse_account(env: Mapping[str, str]) -> str | None:
+    value = _get(env, ENV_ACCOUNT)  # surrounding whitespace stripped like every var
+    if value is None:
+        return None
+    if ACCOUNT_RE.fullmatch(value) is None:  # no lowercasing: exact names only
+        raise ConfigError(f"{ENV_ACCOUNT} must be {ACCOUNT_RULE}")
+    return value
+
+
 def _parse_flag(env: Mapping[str, str], name: str) -> bool:
     value = _get(env, name)
     if value is None:
@@ -126,8 +147,13 @@ def _parse_flag(env: Mapping[str, str], name: str) -> bool:
     raise ConfigError(f"{name} must be 'true' or 'false'")
 
 
-def load_config(env: Mapping[str, str] | None = None) -> Config:
-    """Load and validate configuration from ``env`` (default: ``os.environ``)."""
+def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = True) -> Config:
+    """Load and validate configuration from ``env`` (default: ``os.environ``).
+
+    ``parse_account=False`` ignores ``HOOT_ACCOUNT`` entirely (``account=None``):
+    only ``serve`` is bound by it, so a malformed value must not break
+    ``login``/``logout``/``status``.
+    """
     source: Mapping[str, str] = os.environ if env is None else env
     return Config(
         client_id=_parse_client_id(source),
@@ -135,6 +161,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         log_level=_parse_log_level(source),
         keyring_timeout=_parse_keyring_timeout(source),
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
+        account=_parse_account(source) if parse_account else None,
     )
 
 

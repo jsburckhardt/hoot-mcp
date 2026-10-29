@@ -17,3 +17,4 @@
 | [ADR-20261026-errors-logging](ADR-20261026-errors-logging.md) | Errors and logging never leak secrets or content | Accepted | 2026-10-26 |
 | [ADR-20261026-release-telemetry](ADR-20261026-release-telemetry.md) | SemVer releases via PyPI trusted publishing; no telemetry | Accepted | 2026-10-26 |
 | [ADR-20261027-risk-tiered-review](ADR-20261027-risk-tiered-review.md) | Risk-tiered review and merge | Accepted | 2026-10-27 |
+| [ADR-20261028-multi-account](ADR-20261028-multi-account.md) | Named accounts, one server instance per account | Accepted | 2026-10-28 |

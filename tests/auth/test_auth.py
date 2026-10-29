@@ -229,7 +229,7 @@ def test_keyring_hang_then_second_call_fails_fast(
         assert exc.value.code == "keyring_unavailable"
         started = time.monotonic()
         with pytest.raises(AuthError) as exc2:
-            store.save(CLIENT_ID, "newer", config.keyring_timeout)
+            store.save(CLIENT_ID, None, "newer", config.keyring_timeout)
         assert exc2.value.code == "keyring_unavailable"
         assert time.monotonic() - started < 0.2  # fail fast, not another timeout
         assert backend.writes == 0  # the newer write never ran (no stale ordering)

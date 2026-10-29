@@ -29,6 +29,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [ADR-20261026-scope-capability-model](docs/architecture/adrs/ADR-20261026-scope-capability-model.md): Least-privilege scopes and capability-gated tools
 - [ADR-20261026-stdio-transport](docs/architecture/adrs/ADR-20261026-stdio-transport.md): stdio transport only
 - [ADR-20261027-risk-tiered-review](docs/architecture/adrs/ADR-20261027-risk-tiered-review.md): Risk-tiered review and merge
+- [ADR-20261028-multi-account](docs/architecture/adrs/ADR-20261028-multi-account.md): Named accounts (`--account`), one server instance per account via `HOOT_ACCOUNT`
 - [ADR-20261026-supply-chain-pinning](docs/architecture/adrs/ADR-20261026-supply-chain-pinning.md): Pin everything and update deliberately
 - [ADR-20261026-untrusted-content](docs/architecture/adrs/ADR-20261026-untrusted-content.md): Treat mail and calendar content as untrusted data
 

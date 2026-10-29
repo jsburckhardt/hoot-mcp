@@ -13,14 +13,26 @@ MESSAGES: Final[dict[str, str]] = {
     "keyring_unavailable": "OS keyring is locked or unreachable; unlock it and retry.",
     "login_failed": "Sign-in did not complete. Run `hoot login` again.",
     "auth_failed": "Could not reach Microsoft sign-in. Check the network and retry.",
+    "account_mismatch": (
+        "The signed-in Microsoft account is not the one given with --expect; nothing was stored."
+    ),
 }
 
 
 class AuthError(Exception):
-    """Authentication failure. ``code`` is one of :data:`MESSAGES`; never carries token data."""
+    """Authentication failure. ``code`` is one of :data:`MESSAGES`; never carries token data.
 
-    def __init__(self, code: str) -> None:
+    ``account`` (an already validated account name, never user content) is named in
+    the message so a server bound to one account says which login to run.
+    """
+
+    def __init__(self, code: str, account: str | None = None) -> None:
         if code not in MESSAGES:
             code = "auth_failed"
         self.code = code
-        super().__init__(MESSAGES[code])
+        self.account = account
+        message = MESSAGES[code]
+        if account is not None:
+            message = message.replace("`hoot login`", f"`hoot login --account {account}`")
+            message = f"[account {account}] {message}"
+        super().__init__(message)

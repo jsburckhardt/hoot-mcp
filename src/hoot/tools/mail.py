@@ -33,7 +33,7 @@ from hoot.tools._meta import (
     optional_id,
     parse_datetime,
 )
-from hoot.tools.base import Deps, Kind, ToolSpec
+from hoot.tools.base import Deps, Kind, ToolSpec, auth_required_message
 from hoot.tools.deps import require_deps
 
 _log = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ DEFAULT_LIST: Final = 20
 MAX_FOLDERS: Final = 100
 MAX_CHILD_PARENTS: Final = 20
 MAX_RECIPIENTS: Final = 50
-AUTH_REQUIRED_MESSAGE: Final = "Not signed in: run `hoot login`"
+
 
 FOLDER_SELECT: Final = (
     "id",
@@ -198,14 +198,14 @@ class SearchMessagesOut(BaseModel):
 # --- helpers ------------------------------------------------------------------
 
 
-def _tool_error(exc: GraphError) -> ToolError:
+def _tool_error(exc: GraphError, account: str | None = None) -> ToolError:
     if exc.code == "auth_required":
-        return ToolError(AUTH_REQUIRED_MESSAGE)
+        return ToolError(auth_required_message(account))
     return ToolError(exc.message)  # fixed text (+ sanitised request id)
 
 
 def _guard[I: BaseModel, O: BaseModel](
-    fn: Callable[[I], Awaitable[O]],
+    fn: Callable[[I], Awaitable[O]], account: str | None = None
 ) -> Callable[[I], Awaitable[O]]:
     async def run(inp: I) -> O:
         try:
@@ -213,7 +213,7 @@ def _guard[I: BaseModel, O: BaseModel](
         except ToolError:
             raise
         except GraphError as exc:
-            raise _tool_error(exc) from None
+            raise _tool_error(exc, account) from None
         except Exception as exc:  # never echo exception text (may carry content)
             _log.warning("mail tool failed: %s", type(exc).__name__)
             raise ToolError(GraphError("graph_error").message) from None
@@ -372,7 +372,7 @@ def _summaries(
 # --- tools --------------------------------------------------------------------
 
 
-def _make_tools(graph: GraphClient) -> list[ToolSpec[Any, Any]]:
+def _make_tools(graph: GraphClient, account: str | None = None) -> list[ToolSpec[Any, Any]]:
     async def list_folders(inp: ListFoldersIn) -> ListFoldersOut:
         select = Query(top=MAX_FOLDERS, select=FOLDER_SELECT)
         items, truncated = await graph.paginate_page("/me/mailFolders", select, limit=MAX_FOLDERS)
@@ -488,7 +488,9 @@ def _make_tools(graph: GraphClient) -> list[ToolSpec[Any, Any]]:
     def spec(
         name: str, desc: str, i: type[BaseModel], o: type[BaseModel], fn: Any
     ) -> ToolSpec[Any, Any]:
-        return ToolSpec(name, desc, i, o, _guard(fn), CAP_MAIL_READ, Kind.READ, content=True)
+        return ToolSpec(
+            name, desc, i, o, _guard(fn, account), CAP_MAIL_READ, Kind.READ, content=True
+        )
 
     return [
         spec(
@@ -527,4 +529,5 @@ def _make_tools(graph: GraphClient) -> list[ToolSpec[Any, Any]]:
 
 def mail_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
     """Factory for ``mail.read``. Raises ``TypeError`` unless given ``ToolDeps``."""
-    return _make_tools(require_deps(deps).graph)
+    tool_deps = require_deps(deps)
+    return _make_tools(tool_deps.graph, tool_deps.config.account)

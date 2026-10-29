@@ -623,3 +623,18 @@ async def test_get_event_body_capped() -> None:
     out = (await call(graph, "get_event", {"id": "FAKEId0000000001="})).structured_content
     body = out["content"]["fields"]["body"]
     assert len(body) < 20_100 and "truncated" in body
+
+
+@pytest.mark.anyio
+async def test_auth_required_names_bound_account() -> None:
+    async def no_token() -> str:
+        raise RuntimeError("no account")
+
+    client = GraphClient(
+        no_token, TZ, transport=httpx2.MockTransport(lambda r: httpx2.Response(500))
+    )
+    deps = ToolDeps(graph=client, config=Config(timezone=TZ, account="work"))
+    async with Client(build_server(Config(timezone=TZ), GRANTED, deps)) as mcp_client:
+        result = await mcp_client.call_tool("list_events", RANGE)
+    assert result.is_error
+    assert "hoot login --account work" in str(result.content[0].model_dump())

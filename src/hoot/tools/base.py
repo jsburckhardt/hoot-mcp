@@ -21,6 +21,17 @@ class Kind(StrEnum):
 
 
 Deps = Any
+
+AUTH_REQUIRED_MESSAGE = "Not signed in: run `hoot login`"
+
+
+def auth_required_message(account: str | None) -> str:
+    """Fixed sign-in hint shared by all tools; names the bound account (validated name)."""
+    if account is None:
+        return AUTH_REQUIRED_MESSAGE
+    return f"Not signed in (account {account}): run `hoot login --account {account}`"
+
+
 """Runtime dependencies (Graph client, auth, ...) handed to tool factories."""
 
 
