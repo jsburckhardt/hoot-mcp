@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Type:** component
 - **Owns paths:** `src/hoot/auth/**`, `tests/auth/**`
-- **Related ADRs:** ADR-20261026-auth-token-storage, ADR-20261026-scope-capability-model, ADR-20261028-multi-account
+- **Related ADRs:** ADR-20261026-auth-token-storage, ADR-20261026-scope-capability-model, ADR-20261028-multi-account, ADR-20261029-mail-mark
 
 ## Purpose
 Obtains and refreshes Graph access tokens for a personal account without plaintext persistence.
@@ -38,10 +38,10 @@ Package `hoot.auth` (as built in #6):
 - `known_accounts(config) -> list[str]` — validated names from the index; `has_legacy_entry(config) -> bool` (presence check only, the value is discarded); `index_unreadable(config) -> bool` (index exists but yields no valid name).
 - `AuthError(code, account=None)` — with an account the message is prefixed `[account NAME]` and says `hoot login --account NAME`. `login`/`status`/`granted_scopes`/silent acquisition re-raise with `config.account`.
 - `store`: `entry_name(client_id, account)`, `index_name(client_id)`, `load/save/delete(client_id, account, ...)`, `list_accounts(client_id, timeout)`, `index_unreadable(client_id, timeout)`.
-- `status(config) -> AuthStatus(username, granted_scopes, expires_at, warnings)` — reads the cache only (no network); scopes and expiry come from the newest AccessToken entry matching the single account's `home_account_id`/`environment`/`realm`. More than one cached account → `auth_required`. Warnings: `HOOT_ALLOW_CALENDAR_WRITE` set but inert in v1; granted scopes exceed enabled ones (links https://account.live.com/consent/Manage).
-- `async get_access_token(config) -> str` — `acquire_token_silent` via `asyncio.to_thread` under one `asyncio.Lock` per event loop; cache written back only if `has_state_changed`. Account selection: exactly one cached account, else `auth_required`.
+- `status(config) -> AuthStatus(username, granted_scopes, expires_at, warnings)` — reads the cache only (no network); scopes and expiry come from the newest AccessToken entry matching the single account's `home_account_id`/`environment`/`realm`. More than one cached account → `auth_required`. Warnings: `HOOT_ALLOW_CALENDAR_WRITE` set but inert in v1; `HOOT_ALLOW_MAIL_MARK` set but `Mail.ReadWrite` not granted (names `hoot login --account NAME`); granted scopes exceed `capability_scopes(enabled)` (links https://account.live.com/consent/Manage).
+- `async get_access_token(config) -> str` — `acquire_token_silent` via `asyncio.to_thread` under one `asyncio.Lock` per event loop; cache written back only if `has_state_changed`. Requests `request_scopes` of the config, except that with `HOOT_ALLOW_MAIL_MARK` set but `Mail.ReadWrite` not in the cached grant it requests the read-only scopes (so reads keep working until re-consent). Account selection: exactly one cached account, else `auth_required`.
 - `granted_scopes(config) -> frozenset[str]` — newest matching entry (as `status`), from the token response `scope` as MSAL stores it (AccessToken entry `target`); `https://graph.microsoft.com/` prefix stripped.
-- `request_scopes(config) -> list[str]` — `required_scopes(enabled_capabilities(config))` minus `RESERVED_SCOPES` (`offline_access`, `openid`, `profile`): msal 1.39.0 `_decorate_scope` raises `ValueError` if they are passed and adds them itself. Empty result → `ConfigError` (before any device flow).
+- `request_scopes(config) -> list[str]` — `required_scopes(enabled_capabilities(config))` (with `HOOT_ALLOW_MAIL_MARK`: `Mail.ReadWrite` instead of `Mail.Read`) minus `RESERVED_SCOPES` (`offline_access`, `openid`, `profile`): msal 1.39.0 `_decorate_scope` raises `ValueError` if they are passed and adds them itself. Empty result → `ConfigError` (before any device flow).
 - `is_secure_backend(backend) -> bool` — exact-class allowlist `store.ALLOWED_BACKENDS` (see Rules); everything else is refused, including Windows, subclasses, third-party backends of any priority and `PYTHON_KEYRING_BACKEND` overrides to other classes.
 - `AuthError(code)` with fixed messages, raised `from None`. Codes:
   - `auth_required` — not signed in, no/several cached accounts, corrupt cache, silent result `None` or error `invalid_grant`/`interaction_required`/`consent_required`.

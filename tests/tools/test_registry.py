@@ -5,7 +5,7 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel
 
-from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
+from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_MARK, CAP_MAIL_READ, Config
 from hoot.server import build_server
 from hoot.tools import CAPABILITIES, Kind, scope_key
 from hoot.tools.calendar import calendar_tools
@@ -36,6 +36,10 @@ def test_table_shape() -> None:
     # No write tools yet; calendar.read is wired to the calendar factory (#9).
     assert not CAPABILITIES[CAP_CALENDAR_WRITE].factories
     assert calendar_tools in CAPABILITIES[CAP_CALENDAR_READ].factories
+    assert CAPABILITIES[CAP_MAIL_MARK].kind is Kind.WRITE
+    assert CAPABILITIES[CAP_MAIL_MARK].flag == "HOOT_ALLOW_MAIL_MARK"
+    assert CAPABILITIES[CAP_MAIL_MARK].scopes == {"Mail.ReadWrite"}
+    assert CAPABILITIES[CAP_MAIL_MARK].factories
 
 
 def test_table_is_read_only() -> None:
@@ -129,6 +133,7 @@ class _LooseIn(BaseModel):
         ([replace(FAKE_READ, input_model=_LooseIn)], [], "forbid"),  # type: ignore[arg-type]
         ([replace(FAKE_READ, capability=CAP_CALENDAR_WRITE)], [], "wrong capability"),
         ([FAKE_READ, FAKE_READ], [], "duplicate"),
+        ([], [replace(FAKE_WRITE, annotations=None)], "read_only_hint"),
     ],
 )
 def test_build_rejects_bad_specs(

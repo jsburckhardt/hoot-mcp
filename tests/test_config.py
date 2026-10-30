@@ -197,3 +197,27 @@ def test_account_invalid_not_echoed(bad: str) -> None:
     if len(bad.strip()) > 3:
         assert bad.strip() not in str(exc.value)
     assert exc.value.__cause__ is None
+
+
+def test_mail_mark_flag_parsing() -> None:
+    assert load_config({}).allow_mail_mark is False
+    assert load_config({"HOOT_ALLOW_MAIL_MARK": "TRUE"}).allow_mail_mark is True
+    assert load_config({"HOOT_ALLOW_MAIL_MARK": "false"}).allow_mail_mark is False
+    with pytest.raises(ConfigError, match="HOOT_ALLOW_MAIL_MARK") as info:
+        load_config({"HOOT_ALLOW_MAIL_MARK": "yes-s3cr3t"})
+    _assert_no_leak(info.value, "yes-s3cr3t")
+
+
+def test_mail_mark_scopes_replace_mail_read() -> None:
+    caps = enabled_capabilities(Config(allow_mail_mark=True))
+    assert caps == {"mail.read", "calendar.read", "mail.mark"}
+    assert required_scopes(caps) == {"Mail.ReadWrite", "Calendars.Read", "offline_access"}
+    # Read-only config unchanged.
+    assert required_scopes(enabled_capabilities(Config())) == {
+        "Mail.Read",
+        "Calendars.Read",
+        "offline_access",
+    }
+    # Calendar write stays inert alongside the mail flag.
+    both = Config(allow_mail_mark=True, allow_calendar_write=True)
+    assert "calendar.write" not in enabled_capabilities(both)

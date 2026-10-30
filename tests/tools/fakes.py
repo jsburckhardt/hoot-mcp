@@ -9,15 +9,22 @@ from typing import Any
 
 import httpx2
 import pytest
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_READ, Config
+from hoot.config import (
+    CAP_CALENDAR_READ,
+    CAP_CALENDAR_WRITE,
+    CAP_MAIL_MARK,
+    CAP_MAIL_READ,
+    Config,
+)
 from hoot.content import TRUST_NOTICE, Envelope, envelope, new_nonce
 from hoot.graph import GraphClient
 from hoot.tools import CAPABILITIES, Capability, Kind, ToolSpec, registry
 from hoot.tools.deps import ToolDeps
 
-ALL_CAPS = frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ, CAP_CALENDAR_WRITE})
+ALL_CAPS = frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_MARK})
 
 
 def fake_deps(config: Config | None = None) -> ToolDeps:
@@ -68,6 +75,7 @@ FAKE_WRITE = ToolSpec(
     _create,
     CAP_CALENDAR_WRITE,
     Kind.WRITE,
+    annotations=ToolAnnotations(read_only_hint=False),
 )
 
 

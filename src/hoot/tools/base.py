@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 
 
@@ -53,6 +54,8 @@ class ToolSpec[I: BaseModel, O: BaseModel]:
     capability: str
     kind: Kind
     content: bool = False
+    annotations: ToolAnnotations | None = None
+    """MCP tool hints; required for write tools (``build_server`` checks)."""
 
     def as_function(self) -> Callable[..., Awaitable[O]]:
         """Return a coroutine function whose signature mirrors ``input_model``.

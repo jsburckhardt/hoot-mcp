@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Type:** component
 - **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**`, `tests/tools/**`
-- **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack
+- **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack, ADR-20261029-mail-mark
 
 ## Purpose
 The only place tools are defined and registered with the MCP server, gated by capabilities.
@@ -19,6 +19,9 @@ New work touches this component if it:
 - MUST give every tool typed (pydantic) input and output models
 - MUST route user content through CC-sanitiser: `content=True` specs carry an `Envelope`-typed output field built by `hoot.content.envelope`
 - MUST set `extra="forbid"` on input models; `ToolSpec.kind` MUST equal its capability's kind
+- MUST give write tools MCP `annotations` with `read_only_hint=False` (checked by `build_server`)
+- MUST NOT send any non-GET request except `GraphClient.set_message_read` from `mark_read` (enforced by
+  `tests/tools/test_mail_mark.py`, which calls every registered tool through a recording transport)
 - MUST NOT write to stdout outside the protocol
 
 ## Interfaces
@@ -27,7 +30,8 @@ New work touches this component if it:
   `logging.basicConfig` in `__init__`), re-applies `RedactionFilter` to every root handler, then for each selected
   capability validates every spec and calls `add_tool(spec.as_function(), name=, description=, structured_output=True)`.
   Per spec, build raises `ValueError` if: `spec.capability != cap.name`; `spec.kind != cap.kind`; `spec.content` and
-  the output model has no `hoot.content.Envelope`-typed field; the input model is not `extra="forbid"`; duplicate name.
+  the output model has no `hoot.content.Envelope`-typed field; the input model is not `extra="forbid"`; a `Kind.WRITE`
+  spec without `annotations.read_only_hint is False`; duplicate name. `spec.annotations` is passed to `add_tool`.
   The registered argument model is re-derived with `extra="forbid"` (published input schema has
   `additionalProperties: false`; unknown keys are rejected). Afterwards `server.add_tool` raises `RuntimeError`.
 - `hoot.server.run_stdio(config, granted_scopes, deps: ToolDeps)` — `setup_logging(config.log_level)` first, then
@@ -35,19 +39,22 @@ New work touches this component if it:
   `python -m hoot.server` is a thin **test-only** entry (no granted scopes, `make_deps(load_config())`). The production
   entry is `hoot serve` (CLI): it reads granted scopes from auth (none when signed out; a missing
   `HOOT_CLIENT_ID` is a configuration error) and calls `run_stdio`.
-- `hoot.tools.ToolSpec(name, description, input_model, output_model, handler, capability, kind: Kind, content=False)`
+- `hoot.tools.ToolSpec(name, description, input_model, output_model, handler, capability, kind: Kind, content=False, annotations: ToolAnnotations | None = None)`
   — pydantic in/out models; `handler: async (input_model) -> output_model`. `as_function()` exposes input fields as
   top-level keyword parameters so MCP input/output JSON schemas come from the models.
 - `hoot.tools.Capability(name, kind: Kind.READ|WRITE, scopes, config_attr=None, factories=())`; `flag` is a property
   derived from `config_attr` (`HOOT_<CONFIG_ATTR>`); factory = `Callable[[deps], Sequence[ToolSpec]]`.
 - `hoot.tools.CAPABILITIES`: read-only `MappingProxyType` — `mail.read`, `calendar.read` (read), `calendar.write`
-  (write, `HOOT_ALLOW_CALENDAR_WRITE`). `mail.read` factory: `hoot.tools.mail.mail_tools`. Tests monkeypatch
+  (write, `HOOT_ALLOW_CALENDAR_WRITE`, no tools), `mail.mark` (write, `HOOT_ALLOW_MAIL_MARK`, `Mail.ReadWrite`).
+  `mail.read` factory: `hoot.tools.mail.mail_tools`; `mail.mark`: `hoot.tools.mail_mark.mail_mark_tools`. Tests monkeypatch
   `hoot.tools.registry.CAPABILITIES` / `hoot.tools.registry.enabled_capabilities`; there are no test-only parameters.
 - `hoot.tools.scope_key(scope)`: strip, lower-case, then drop `https://graph.microsoft.com/` and
   `00000003-0000-0000-c000-000000000000/` prefixes.
 - `hoot.tools.select_capabilities(config, granted_scopes)`: iterates the table; reads always; a write capability iff
-  it is in `enabled_capabilities(config)` (never in v1) AND its flag is true AND its scopes ⊆ granted AND granted ⊆
-  enabled scopes + `offline_access`. OIDC scopes `openid`, `profile`, `email`, `offline_access` are ignored for the
+  it is in `enabled_capabilities(config)` (`mail.mark` iff its flag; `calendar.write` never) AND its flag is true AND
+  its scopes ⊆ granted AND granted ⊆ `capability_scopes(enabled)` (+ `offline_access`). Enabled + flagged but scope
+  not granted → one WARNING `HOOT_ALLOW_… is set but its scope is not granted …` naming `hoot login --account NAME`
+  (or `hoot login`), never an address. Read tools always register (`Mail.ReadWrite` covers mail reads). OIDC scopes `openid`, `profile`, `email`, `offline_access` are ignored for the
   over-scope check (ADR-20261026-scope-capability-model, Amendments).
 
 - `hoot.tools.deps.ToolDeps(graph: GraphClient, config: Config)` — what factories receive in production;
@@ -86,6 +93,16 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
   from_name, from_address, to, cc, body` (body capped at `BODY_LIMIT`); `has_attachments` only, no attachment data.
 - `search_messages(query, limit=20)` → `/me/messages?$search="…"` (no `$filter`/`$orderby`; relevance order).
 
+## Mail mark tool (`mail.mark`, #40, ADR-20261029-mail-mark)
+`hoot.tools.mail_mark.mail_mark_tools(deps)` — factory (`require_deps`). One tool, `Kind.WRITE`, `content=False`:
+- `mark_read(ids: list[str] 1..50, read: bool = true)` — every id checked with `validate_id` and for uniqueness
+  **before any request** (else `invalid_input` `ToolError`); then, sequentially, `GraphClient.set_message_read(id, read)`.
+  Output `{results: [{id, status: "ok"|"not_found"|"error", error_code: ErrorCode|null}], updated: <ok count>}` in
+  input order; ids are the caller's validated ids; no Graph data is returned. 404 → `not_found`; other `GraphError`s →
+  `error` + code. `auth_required` on the first id → the usual sign-in `ToolError`; later → that id and all remaining
+  ids `error`/`auth_required` without further requests. Annotations: `readOnlyHint=false`, `destructiveHint=false`,
+  `idempotentHint=true`, `openWorldHint=true`.
+
 ## Calendar tools (`calendar.read`, #9)
 `hoot.tools.calendar.calendar_tools(deps)` — factory; `require_deps(deps)` (anything but `ToolDeps` → `TypeError`).
 All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
@@ -121,6 +138,7 @@ All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
 ## Expectations & invariants
 - Read tools always registered (return `auth_required` when logged out)
 - Write tools absent unless flag AND scope; absent if granted scopes exceed enabled
+- The only non-GET request any tool can emit is `PATCH /me/messages/{id}` with body `{"isRead": <bool>}`
 - Tool set fixed per process
 - Every registered tool's schema validates against fixtures
 

@@ -11,7 +11,7 @@ import asyncio
 import functools
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -19,7 +19,16 @@ import msal  # type: ignore[import-untyped]
 
 from hoot.auth import store
 from hoot.auth.errors import AuthError
-from hoot.config import Config, ConfigError, enabled_capabilities, required_scopes
+from hoot.config import (
+    CAP_MAIL_MARK,
+    CAPABILITY_SCOPES,
+    ENV_ALLOW_MAIL_MARK,
+    Config,
+    ConfigError,
+    capability_scopes,
+    enabled_capabilities,
+    required_scopes,
+)
 
 AUTHORITY: Final = "https://login.microsoftonline.com/consumers"
 GRAPH_PREFIX: Final = "https://graph.microsoft.com/"
@@ -50,6 +59,23 @@ def request_scopes(config: Config) -> list[str]:
     if not scopes:
         raise ConfigError("no capability with a Graph scope is enabled")
     return sorted(scopes)
+
+
+def mail_mark_granted(granted: frozenset[str]) -> bool:
+    """True if ``granted`` (normalised, any case) includes the ``mail.mark`` scope."""
+    wanted = CAPABILITY_SCOPES[CAP_MAIL_MARK].lower()
+    return any(s.lower() == wanted for s in granted)
+
+
+def _silent_config(config: Config, granted: frozenset[str]) -> Config:
+    """Config for silent refresh: never ask for a scope the cache was not granted.
+
+    With ``HOOT_ALLOW_MAIL_MARK`` set but no ``Mail.ReadWrite`` consent yet, refresh
+    with the read-only scopes so read tools keep working until re-login.
+    """
+    if config.allow_mail_mark and not mail_mark_granted(granted):
+        return replace(config, allow_mail_mark=False)
+    return config
 
 
 def _build_app(client_id: str, cache: msal.SerializableTokenCache) -> Any:
@@ -186,10 +212,12 @@ def index_unreadable(config: Config) -> bool:
 @_named
 def _acquire_silent(config: Config) -> str:
     client_id = config.require_client_id()
-    scopes = request_scopes(config)
+    request_scopes(config)  # config errors first, as before
     cache = _load_cache(config)
     app = _build_app(client_id, cache)
     try:
+        granted = _granted(_newest_access_token(cache, client_id))
+        scopes = request_scopes(_silent_config(config, granted))
         account = _select_account(list(app.get_accounts()))
         result = app.acquire_token_silent(scopes, account=account)
     except AuthError:
@@ -293,7 +321,13 @@ def status(config: Config) -> AuthStatus:
             "HOOT_ALLOW_CALENDAR_WRITE is set but write tools are not available in v1; "
             "the flag has no effect."
         )
-    allowed = {s.lower() for s in required_scopes(enabled_capabilities(config)) | RESERVED_SCOPES}
+    if config.allow_mail_mark and granted and not mail_mark_granted(granted):
+        login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
+        warnings.append(
+            f"{ENV_ALLOW_MAIL_MARK} is set but Mail.ReadWrite is not granted, so mark_read "
+            f"is unavailable; run `{login_cmd}` (with the flag set) to re-consent."
+        )
+    allowed = {s.lower() for s in capability_scopes(enabled_capabilities(config)) | RESERVED_SCOPES}
     excess = sorted(s for s in granted if s.lower() not in allowed)
     if excess:
         warnings.append(

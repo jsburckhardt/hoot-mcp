@@ -19,6 +19,7 @@ import httpx2
 
 from hoot.graph.errors import ErrorCode, GraphError
 from hoot.graph.query import Query
+from hoot.graph.validation import validate_id
 
 GRAPH_HOST: Final = "graph.microsoft.com"
 GRAPH_BASE_URL: Final = f"https://{GRAPH_HOST}/v1.0"
@@ -113,7 +114,7 @@ def is_allowed_next_link(link: object) -> bool:
 
 
 class GraphClient:
-    """Minimal async Graph client: GET with paging, bounded retries and error mapping."""
+    """Minimal async Graph client: GET with paging, one typed PATCH, bounded retries."""
 
     def __init__(
         self,
@@ -166,18 +167,32 @@ class GraphClient:
             raise GraphError("auth_required")
         return token
 
+    async def _send(
+        self, url: str, params: dict[str, str] | None, *, body_text: bool, is_read: bool | None
+    ) -> httpx2.Response:
+        """One HTTP attempt. ``is_read`` None -> GET; bool -> the mark-read PATCH.
+
+        The PATCH body is built here from a bool and nothing else (ADR-20261029-mail-mark).
+        """
+        headers = {"Authorization": f"Bearer {await self._token()}"}
+        if is_read is None:
+            headers["Prefer"] = self._prefer(body_text)
+            return await self._http.get(url, params=params, headers=headers)
+        return await self._http.patch(url, json={"isRead": is_read}, headers=headers)
+
     async def _request(
-        self, url: str, params: dict[str, str] | None, *, body_text: bool
+        self,
+        url: str,
+        params: dict[str, str] | None,
+        *,
+        body_text: bool,
+        is_read: bool | None = None,
     ) -> dict[str, Any]:
         attempt = 0
         while True:
-            # Fetched per attempt so a refreshed token is used after throttling waits.
-            headers = {
-                "Authorization": f"Bearer {await self._token()}",
-                "Prefer": self._prefer(body_text),
-            }
+            # Token fetched per attempt so a refreshed token is used after throttling waits.
             try:
-                response = await self._http.get(url, params=params, headers=headers)
+                response = await self._send(url, params, body_text=body_text, is_read=is_read)
             except httpx2.TimeoutException:
                 _log.warning("graph request timed out")
                 raise GraphError("timeout") from None
@@ -186,7 +201,9 @@ class GraphClient:
                 raise GraphError("graph_error") from None
 
             status = response.status_code
-            if status in (429, 503) and attempt < MAX_RETRIES:
+            # PATCH {"isRead": b} is idempotent, but retry it only when Graph says when.
+            retryable = is_read is None or "retry-after" in response.headers
+            if status in (429, 503) and retryable and attempt < MAX_RETRIES:
                 delay = _retry_after(response)
                 attempt += 1
                 _log.info("graph throttled (status %d), retry %d in %.1fs", status, attempt, delay)
@@ -202,6 +219,9 @@ class GraphClient:
                 )
                 await response.aclose()
                 raise GraphError(code, request_id)
+            if is_read is not None:
+                await response.aclose()  # the updated message is never read or returned
+                return {}
             try:
                 data = response.json()
             except ValueError:
@@ -219,6 +239,22 @@ class GraphClient:
         try:
             async with asyncio.timeout(self._deadline):
                 return await self._request(url, params, body_text=body_text)
+        except TimeoutError:
+            _log.warning("graph call exceeded deadline")
+            raise GraphError("timeout") from None
+
+    async def set_message_read(self, message_id: str, is_read: bool) -> None:
+        """PATCH ``/me/messages/{id}`` with body exactly ``{"isRead": is_read}``.
+
+        The only non-GET request hoot can send (ADR-20261029-mail-mark). ``message_id``
+        is validated/encoded here; the response body is discarded unread.
+        """
+        if not isinstance(is_read, bool):
+            raise GraphError("invalid_input")
+        url = GRAPH_BASE_URL + _check_path(f"/me/messages/{validate_id(message_id)}")
+        try:
+            async with asyncio.timeout(self._deadline):
+                await self._request(url, None, body_text=False, is_read=is_read)
         except TimeoutError:
             _log.warning("graph call exceeded deadline")
             raise GraphError("timeout") from None

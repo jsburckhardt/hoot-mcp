@@ -2,7 +2,8 @@
 
 Small, auditable [MCP](https://modelcontextprotocol.io) server (stdio) that gives an AI agent
 **read-only** access to the mail and calendar of a **personal Microsoft account**
-(Outlook.com / Hotmail / Live) via Microsoft Graph.
+(Outlook.com / Hotmail / Live) via Microsoft Graph. The one optional write — marking messages
+read/unread — is off unless you enable it per account.
 
 ## Why
 
@@ -23,7 +24,8 @@ See the [threat model](docs/threat-model.md) for what this does and does not pro
 
 ## Status
 
-**v0.2.0** — read-only mail and calendar; [multiple named accounts](#multiple-accounts). Linux and macOS; Windows is not supported.
+**v0.3.0** — read-only mail and calendar; [multiple named accounts](#multiple-accounts); opt-in
+[`mark_read`](#marking-mail-as-read-opt-in) per account. Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
 
 ## Features
@@ -71,15 +73,15 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 hash-enforced dependencies:
 
 ```sh
-gh release download v0.2.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.3.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c SHA256SUMS)
 uv venv ~/.local/share/hoot-mcp/venv --python 3.12
 VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
-VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.1.0-py3-none-any.whl
+VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.3.0-py3-none-any.whl
 ~/.local/share/hoot-mcp/venv/bin/hoot --version
 ```
 
-`uv tool install hoot-mcp==0.1.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
+`uv tool install hoot-mcp==0.3.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
 
 **Today (before a release exists)** — pick one:
 
@@ -278,7 +280,8 @@ the variable but never echoes its value.
 | `HOOT_LOG_LEVEL` | `WARNING` | `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive; logs go to stderr) |
 | `HOOT_KEYRING_TIMEOUT` | `5` | Seconds to wait for the keyring (0.5–60) |
 | `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.2.0** (`hoot status` warns) |
+| `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.3.0** (`hoot status` warns) |
 
 Flags accept only `true` or `false` (case-insensitive); anything else is a configuration error.
 
@@ -288,6 +291,7 @@ Flags accept only `true` or `false` (case-insensitive); anything else is a confi
 |---|---|---|---|---|
 | `mail.read` | always | `Mail.Read` | list_folders, list_messages, get_message, search_messages | v1 |
 | `calendar.read` | always | `Calendars.Read` | list_events, get_event, search_events | v1 |
+| `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` **and** consented `Mail.ReadWrite` | `Mail.ReadWrite` (instead of `Mail.Read`) | mark_read | v0.3.0 |
 | `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` **and** consented `Calendars.ReadWrite` | `Calendars.ReadWrite` | create/update/delete event, respond to event | v2 (planned) |
 
 `offline_access` is also requested so hoot can refresh tokens silently.
@@ -300,6 +304,48 @@ Flags accept only `true` or `false` (case-insensitive); anything else is a confi
   <https://account.live.com/consent/Manage> and run `hoot login` again.
 
 Design: [ADR scope-capability-model](docs/architecture/adrs/ADR-20261026-scope-capability-model.md).
+
+### Marking mail as read (opt-in)
+
+`mark_read(ids, read=true)` marks up to 50 messages (ids from `list_messages`/`search_messages`) as
+read — or unread with `read=false`, which also undoes it. It changes only the read flag and returns a
+status per id (`ok`, `not_found`, `error`), never message content.
+
+Microsoft Graph has no narrower permission for this than **`Mail.ReadWrite`**, which also allows
+moving and deleting mail (not sending). hoot itself can only ever send
+`PATCH /me/messages/{id}` with `{"isRead": true|false}`, but the token could do more if stolen —
+so enable it only for the accounts that need it ([ADR mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md)).
+
+Per account:
+
+1. Set `HOOT_ALLOW_MAIL_MARK: "true"` in that account's `mcp_servers` entry `env`.
+2. Re-consent **with the flag set** so `Mail.ReadWrite` is requested instead of `Mail.Read`:
+   ```bash
+   HOOT_ALLOW_MAIL_MARK=true hoot login --account work
+   hoot status --account work   # Granted scopes should list Mail.ReadWrite
+   ```
+3. Add `mark_read` to the client's tool allowlist and restart the MCP client.
+
+```yaml
+mcp_servers:
+  hoot-work:
+    command: "hoot"
+    args: ["serve"]
+    env:
+      HOOT_CLIENT_ID: "<your-client-id>"
+      HOOT_ACCOUNT: "work"
+      HOOT_ALLOW_MAIL_MARK: "true"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"
+    tools:
+      include: [list_folders, list_messages, get_message, search_messages, mark_read, list_events, get_event, search_events]
+      prompts: false
+      resources: false
+```
+
+With the flag but without the consent, `mark_read` does not exist, the server logs a warning naming
+`hoot login --account work`, and reading keeps working. To turn it off, remove the flag, revoke
+consent at <https://account.live.com/consent/Manage> and run `hoot login --account work` again
+(`hoot status` warns about the leftover `Mail.ReadWrite` until then).
 
 ## How untrusted content is marked
 
@@ -356,7 +402,8 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 | `auth_required` — "Not signed in or session expired" | No tokens, a different `HOOT_CLIENT_ID`, or the refresh token expired or was revoked | Run `hoot login` with the same `HOOT_CLIENT_ID` the server uses, then restart the MCP client |
 | `configuration error: HOOT_TIMEZONE …` | Not a valid IANA name | Use names like `America/New_York`, not `EST` or `+10:00` |
 | Event times look shifted | `HOOT_TIMEZONE` unset (defaults to `UTC`) | Set `HOOT_TIMEZONE` in the MCP client's `env` |
-| No write tools | Expected in v0.2.0 | Calendar write is planned for v2 |
+| No `mark_read` tool | Flag missing in the server's `env`, or `Mail.ReadWrite` not granted (server log warns) | See [Marking mail as read](#marking-mail-as-read-opt-in); re-run `hoot login --account NAME` with the flag set, restart the client |
+| No calendar write tools | Expected in v0.3.0 | Calendar write is planned for v2 |
 
 `hoot status` shows the account, granted scopes, token expiry and warnings; it never prints tokens.
 `HOOT_LOG_LEVEL=DEBUG` gives more detail on stderr (still no tokens or content).
