@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `mark_read` hardening (#40 review): a write guard in the Graph client transport rejects every non-GET request
+  except `PATCH /me/messages/{id}` with body exactly `{"isRead": bool}` before sending; write-path ids must match
+  `[A-Za-z0-9_\-=+]` (no `/`); one 60 s deadline per call (leftovers `error`/`timeout`); INFO log of the changed
+  count; WARNING when the flag and consent are present but scopes exceed the enabled capabilities.
+
+### Fixed
+- Published MCP input schemas now carry the models' constraints and descriptions (e.g. `mark_read.ids`
+  `minItems: 1`, `maxItems: 50`, `uniqueItems: true`); previously only the bare type was published.
+
 ## [0.3.0] - 2026-10-29
 
 ### Added

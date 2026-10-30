@@ -20,8 +20,11 @@ New work touches this component if it:
 - MUST route user content through CC-sanitiser: `content=True` specs carry an `Envelope`-typed output field built by `hoot.content.envelope`
 - MUST set `extra="forbid"` on input models; `ToolSpec.kind` MUST equal its capability's kind
 - MUST give write tools MCP `annotations` with `read_only_hint=False` (checked by `build_server`)
-- MUST NOT send any non-GET request except `GraphClient.set_message_read` from `mark_read` (enforced by
-  `tests/tools/test_mail_mark.py`, which calls every registered tool through a recording transport)
+- MUST NOT send any non-GET request except `GraphClient.set_message_read` from `mark_read` (enforced at runtime by
+  the Graph client's transport write guard, CC-graph-client; `tests/tools/test_mail_mark.py` calling every registered
+  tool through a recording transport is a smoke test only)
+- `ToolSpec.as_function` publishes each input field with its constraints/description (`Annotated[type, *metadata,
+  Field(...)]`), so the MCP input schema matches the model (e.g. `minItems`/`maxItems`/`uniqueItems`; schema-contract test)
 - MUST NOT write to stdout outside the protocol
 
 ## Interfaces
@@ -95,13 +98,15 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
 
 ## Mail mark tool (`mail.mark`, #40, ADR-20261029-mail-mark)
 `hoot.tools.mail_mark.mail_mark_tools(deps)` — factory (`require_deps`). One tool, `Kind.WRITE`, `content=False`:
-- `mark_read(ids: list[str] 1..50, read: bool = true)` — every id checked with `validate_id` and for uniqueness
+- `mark_read(ids: list[str] 1..50, read: bool = true)` — every id checked with `validate_write_id` (no `/`) and for uniqueness
   **before any request** (else `invalid_input` `ToolError`); then, sequentially, `GraphClient.set_message_read(id, read)`.
   Output `{results: [{id, status: "ok"|"not_found"|"error", error_code: ErrorCode|null}], updated: <ok count>}` in
   input order; ids are the caller's validated ids; no Graph data is returned. 404 → `not_found`; other `GraphError`s →
   `error` + code. `auth_required` on the first id → the usual sign-in `ToolError`; later → that id and all remaining
   ids `error`/`auth_required` without further requests. Annotations: `readOnlyHint=false`, `destructiveHint=false`,
-  `idempotentHint=true`, `openWorldHint=true`.
+  `idempotentHint=true`, `openWorldHint=true`. One overall deadline per call (`MARK_DEADLINE_S` = 60 s): ids not finished
+  when it expires → `error`/`timeout` (no further requests). `error` ≠ unchanged: the outcome is unknown. Logs INFO
+  `mark_read changed N message(s)` (count only, never ids). Flag + consent but over-scoped → tool absent, one WARNING.
 
 ## Calendar tools (`calendar.read`, #9)
 `hoot.tools.calendar.calendar_tools(deps)` — factory; `require_deps(deps)` (anything but `ToolDeps` → `TypeError`).

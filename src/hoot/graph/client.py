@@ -7,6 +7,7 @@ fixed codes; response bodies, URLs and tokens are never logged or raised.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -19,7 +20,7 @@ import httpx2
 
 from hoot.graph.errors import ErrorCode, GraphError
 from hoot.graph.query import Query
-from hoot.graph.validation import validate_id
+from hoot.graph.validation import validate_write_id
 
 GRAPH_HOST: Final = "graph.microsoft.com"
 GRAPH_BASE_URL: Final = f"https://{GRAPH_HOST}/v1.0"
@@ -32,6 +33,10 @@ MAX_LIMIT: Final = 100
 DEFAULT_MAX_PAGES: Final = 10
 DEFAULT_DEADLINE_S: Final = 60.0
 _TIMEZONE_RE: Final = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
+# The only non-GET request hoot may send (ADR-20261029-mail-mark), enforced by _WriteGuard.
+WRITE_URL_RE: Final = re.compile(
+    r"https://graph\.microsoft\.com/v1\.0/me/messages/[A-Za-z0-9_\-=+]+"
+)
 
 TokenProvider = Callable[[], Awaitable[str]]
 Sleep = Callable[[float], Awaitable[None]]
@@ -113,6 +118,56 @@ def is_allowed_next_link(link: object) -> bool:
     )
 
 
+def check_request(method: str, url: str, body: bytes) -> None:
+    """Production write guard: raise unless the request is an allowed GET or the mark PATCH.
+
+    GET: only ``https://graph.microsoft.com/v1.0/...`` with no body. Any other method:
+    only ``PATCH`` to ``WRITE_URL_RE`` (no query/fragment) with body exactly
+    ``{"isRead": <bool>}``. Runs in the transport, so it holds for every request the
+    client sends, whatever code path built it.
+    """
+    if method == "GET":
+        if url.startswith(GRAPH_BASE_URL + "/") and not body:
+            return
+        raise WriteGuardError
+    if method != "PATCH" or WRITE_URL_RE.fullmatch(url) is None:
+        raise WriteGuardError
+    try:
+        data = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        raise WriteGuardError from None
+    if not (
+        isinstance(data, dict) and list(data) == ["isRead"] and isinstance(data["isRead"], bool)
+    ):
+        raise WriteGuardError
+
+
+class WriteGuardError(GraphError):
+    """A request outside the allowed set was blocked before sending."""
+
+    def __init__(self) -> None:
+        super().__init__("invalid_input")
+
+
+class _WriteGuard(httpx2.AsyncBaseTransport):
+    """Wraps the real transport; every request passes :func:`check_request` first."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        self._inner = inner
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        body = await request.aread()
+        try:
+            check_request(request.method, str(request.url), body)
+        except WriteGuardError:
+            _log.warning("write guard blocked a %s request", request.method[:10])
+            raise
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 class GraphClient:
     """Minimal async Graph client: GET with paging, one typed PATCH, bounded retries."""
 
@@ -135,7 +190,7 @@ class GraphClient:
         self._timezone = timezone
         self._sleep = sleep
         self._http = httpx2.AsyncClient(
-            transport=transport,
+            transport=_WriteGuard(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
             timeout=httpx2.Timeout(timeout),
             follow_redirects=False,
             trust_env=False,
@@ -167,32 +222,27 @@ class GraphClient:
             raise GraphError("auth_required")
         return token
 
-    async def _send(
-        self, url: str, params: dict[str, str] | None, *, body_text: bool, is_read: bool | None
-    ) -> httpx2.Response:
-        """One HTTP attempt. ``is_read`` None -> GET; bool -> the mark-read PATCH.
+    async def _send_get(self, url: str, params: dict[str, str] | None, body_text: bool) -> Any:
+        headers = {
+            "Authorization": f"Bearer {await self._token()}",
+            "Prefer": self._prefer(body_text),
+        }
+        return await self._http.get(url, params=params, headers=headers)
 
-        The PATCH body is built here from a bool and nothing else (ADR-20261029-mail-mark).
-        """
+    async def _send_mark(self, url: str, is_read: bool) -> Any:
+        """The dedicated mark-read PATCH; body built here from a bool and nothing else."""
         headers = {"Authorization": f"Bearer {await self._token()}"}
-        if is_read is None:
-            headers["Prefer"] = self._prefer(body_text)
-            return await self._http.get(url, params=params, headers=headers)
         return await self._http.patch(url, json={"isRead": is_read}, headers=headers)
 
-    async def _request(
-        self,
-        url: str,
-        params: dict[str, str] | None,
-        *,
-        body_text: bool,
-        is_read: bool | None = None,
-    ) -> dict[str, Any]:
+    async def _with_retries(
+        self, send: Callable[[], Awaitable[httpx2.Response]], *, write: bool
+    ) -> httpx2.Response:
+        """Send with bounded 429/503 retries; returns a 2xx response or raises GraphError."""
         attempt = 0
         while True:
             # Token fetched per attempt so a refreshed token is used after throttling waits.
             try:
-                response = await self._send(url, params, body_text=body_text, is_read=is_read)
+                response = await send()
             except httpx2.TimeoutException:
                 _log.warning("graph request timed out")
                 raise GraphError("timeout") from None
@@ -202,7 +252,7 @@ class GraphClient:
 
             status = response.status_code
             # PATCH {"isRead": b} is idempotent, but retry it only when Graph says when.
-            retryable = is_read is None or "retry-after" in response.headers
+            retryable = not write or "retry-after" in response.headers
             if status in (429, 503) and retryable and attempt < MAX_RETRIES:
                 delay = _retry_after(response)
                 attempt += 1
@@ -211,24 +261,31 @@ class GraphClient:
                 await self._sleep(delay)
                 continue
 
-            request_id = _request_id(response)
             if not 200 <= status < 300:
+                request_id = _request_id(response)
                 code = _status_code_error(status)
                 _log.warning(
                     "graph error status=%d code=%s request_id=%s", status, code, request_id
                 )
                 await response.aclose()
                 raise GraphError(code, request_id)
-            if is_read is not None:
-                await response.aclose()  # the updated message is never read or returned
-                return {}
-            try:
-                data = response.json()
-            except ValueError:
-                raise GraphError("graph_error", request_id) from None
-            if not isinstance(data, dict):
-                raise GraphError("graph_error", request_id)
-            return data
+            return response
+
+    async def _request(
+        self, url: str, params: dict[str, str] | None, *, body_text: bool
+    ) -> dict[str, Any]:
+        """GET with retries, returning the JSON object body."""
+        response = await self._with_retries(
+            lambda: self._send_get(url, params, body_text), write=False
+        )
+        request_id = _request_id(response)
+        try:
+            data = response.json()
+        except ValueError:
+            raise GraphError("graph_error", request_id) from None
+        if not isinstance(data, dict):
+            raise GraphError("graph_error", request_id)
+        return data
 
     async def get(
         self, path: str, query: Query | None = None, *, body_text: bool = False
@@ -247,14 +304,23 @@ class GraphClient:
         """PATCH ``/me/messages/{id}`` with body exactly ``{"isRead": is_read}``.
 
         The only non-GET request hoot can send (ADR-20261029-mail-mark). ``message_id``
-        is validated/encoded here; the response body is discarded unread.
+        is checked by :func:`validate_write_id` (no ``/``, no percent-encoding needed);
+        the response body is discarded unread. The transport guard re-checks the request.
         """
         if not isinstance(is_read, bool):
             raise GraphError("invalid_input")
-        url = GRAPH_BASE_URL + _check_path(f"/me/messages/{validate_id(message_id)}")
+        segment = validate_write_id(message_id)
+        if "%" in segment:  # pragma: no cover - validate_write_id guarantees this
+            raise GraphError("invalid_input")
+        url = f"{GRAPH_BASE_URL}/me/messages/{segment}"
+        if WRITE_URL_RE.fullmatch(url) is None:  # pragma: no cover - ditto
+            raise GraphError("invalid_input")
         try:
             async with asyncio.timeout(self._deadline):
-                await self._request(url, None, body_text=False, is_read=is_read)
+                response = await self._with_retries(
+                    lambda: self._send_mark(url, is_read), write=True
+                )
+                await response.aclose()  # the updated message is never read or returned
         except TimeoutError:
             _log.warning("graph call exceeded deadline")
             raise GraphError("timeout") from None

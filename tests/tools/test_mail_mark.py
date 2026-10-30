@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
@@ -90,9 +91,13 @@ async def test_present_with_flag_and_scope_and_annotations() -> None:
 
 
 @pytest.mark.anyio
-async def test_absent_when_over_scoped() -> None:
+async def test_absent_when_over_scoped_warns(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="hoot")
     names = await _names(build_server(ON, MARK | {"Mail.Send"}, Rec().deps(ON)))
     assert "mark_read" not in names
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "HOOT_ALLOW_MAIL_MARK" in warnings[0] and "exceed" in warnings[0]
 
 
 async def _call(rec: Rec, args: dict[str, Any]) -> Any:
@@ -132,7 +137,7 @@ async def test_cap_is_50() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("bad", ["../x", "a b", "a?b", "x" * 513, ""])
+@pytest.mark.parametrize("bad", ["../x", "a b", "a?b", "a/b", "?", "#", "%2F", "..", "x" * 513, ""])
 async def test_invalid_id_rejected_before_any_request(bad: str) -> None:
     rec = Rec()
     result = await _call(rec, {"ids": [MSG, bad]})
@@ -200,20 +205,125 @@ async def test_only_non_get_request_is_the_mark_patch() -> None:
     assert len(non_get) == 1
     (patch,) = non_get
     assert patch.method == "PATCH"
-    assert str(patch.url) == f"{GRAPH_BASE_URL}/me/messages/{MSG.replace('=', '%3D')}"
+    assert str(patch.url) == f"{GRAPH_BASE_URL}/me/messages/{MSG}"
     assert json.loads(patch.content) == {"isRead": True}
     assert patch.headers["content-type"] == "application/json"
     assert {r.method for r in rec.requests} == {"GET", "PATCH"}
 
 
-def test_http_client_used_only_in_graph_client_and_no_other_verbs() -> None:
-    src = Path(__file__).resolve().parents[2] / "src" / "hoot"
-    for path in src.rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        rel = path.relative_to(src).as_posix()
-        if rel != "graph/client.py":
-            assert not re.search(r"^\s*(import httpx2|from httpx2)", text, re.M), rel
-            assert "._http" not in text, rel
-    client = (src / "graph" / "client.py").read_text(encoding="utf-8")
-    assert re.findall(r"self\._http\.(\w+)\(", client) == ["aclose", "get", "patch"]
-    assert not re.search(r"\.(post|put|delete|request|send|stream)\(", client)
+@pytest.mark.anyio
+async def test_logs_count_of_changed_ids_only(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="hoot")
+    await _call(Rec({"missing1": 404}), {"ids": [MSG, "missing1"]})
+    info = [r.getMessage() for r in caplog.records if "mark_read changed" in r.getMessage()]
+    assert info == ["mark_read changed 1 message(s)"]
+    assert not any(MSG in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.anyio
+async def test_overall_deadline_marks_leftovers_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.tools.mail_mark as mm
+
+    monkeypatch.setattr(mm, "MARK_DEADLINE_S", 0.2)
+    calls: list[str] = []
+
+    async def slow(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.url.path)
+        if len(calls) > 1:
+            await asyncio.sleep(5)
+        return httpx2.Response(200, json={})
+
+    async def token() -> str:
+        return "test-token"
+
+    graph = GraphClient(token, "UTC", httpx2.MockTransport(slow))
+    server = build_server(ON, MARK, ToolDeps(graph=graph, config=ON))
+    async with Client(server) as client:
+        result = await client.call_tool("mark_read", {"ids": [MSG, "slow1", "later1"]})
+    assert not result.is_error
+    codes = [(r["status"], r["error_code"]) for r in result.structured_content["results"]]
+    assert codes == [("ok", None), ("error", "timeout"), ("error", "timeout")]
+    assert result.structured_content["updated"] == 1
+    assert len(calls) == 2  # nothing sent after the deadline
+
+
+# --- static (AST) checks: one HTTP client, one module ----------------------------
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "hoot"
+FORBIDDEN_MODULES = (
+    "urllib.request",
+    "urllib3",
+    "http.client",
+    "requests",
+    "aiohttp",
+    "httpx",
+    "socket",
+    "ssl",
+    "importlib",
+)
+ALLOWED_IMPORTS = {"importlib.metadata"}  # hoot/__init__.py: package version only
+HTTP_NAMES = {"httpx2", "_http", "GraphClient", "graph"}
+
+
+def _modules(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [a.name for a in node.names]
+    if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+        return [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+    return []
+
+
+def _names_in(node: ast.AST) -> set[str]:
+    out: set[str] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            out.add(n.value)
+    return out
+
+
+def _trees() -> dict[str, ast.Module]:
+    return {
+        p.relative_to(SRC).as_posix(): ast.parse(p.read_text(encoding="utf-8"))
+        for p in sorted(SRC.rglob("*.py"))
+    }
+
+
+def test_ast_no_other_http_stacks_or_dynamic_imports() -> None:
+    for rel, tree in _trees().items():
+        for node in ast.walk(tree):
+            for mod in _modules(node):
+                if mod in ALLOWED_IMPORTS or (
+                    isinstance(node, ast.ImportFrom) and node.module in ALLOWED_IMPORTS
+                ):
+                    continue
+                for bad in FORBIDDEN_MODULES:
+                    assert mod != bad and not mod.startswith(bad + "."), (rel, mod)
+                if mod == "httpx2" or mod.startswith("httpx2."):
+                    assert rel == "graph/client.py", (rel, mod)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id not in {"__import__", "eval", "exec"}, rel
+                if node.func.id in {"getattr", "setattr"}:
+                    assert rel != "graph/client.py", rel
+                    assert not (_names_in(node) & HTTP_NAMES), (rel, ast.unparse(node))
+            if isinstance(node, ast.Attribute) and node.attr == "_http":
+                assert rel == "graph/client.py", rel
+
+
+def test_ast_http_client_calls_only_get_and_patch() -> None:
+    tree = _trees()["graph/client.py"]
+    calls = [
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Attribute)
+        and n.func.value.attr == "_http"
+    ]
+    assert sorted(calls) == ["aclose", "get", "patch"]
+    verbs = {"post", "put", "delete", "request", "send", "stream", "build_request"}
+    attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    assert not attrs & verbs, attrs & verbs

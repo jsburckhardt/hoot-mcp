@@ -14,7 +14,7 @@ New work touches this component if it:
 - adds a capability flag
 
 ## Rules
-- MUST read config only from env (v1)
+- MUST read config only from env (this version)
 - MUST validate strictly and fail with secret-free messages
 - MUST NOT hard-code a client ID
 - MUST parse flags as exact true/false
@@ -24,7 +24,7 @@ New work touches this component if it:
 
 ## Expectations & invariants
 - Config is immutable after load
-- `HOOT_ALLOW_CALENDAR_WRITE` is accepted but inert in v1 (status warns)
+- `HOOT_ALLOW_CALENDAR_WRITE` is accepted but inert in this version (status warns)
 - Read-only config (no `HOOT_ALLOW_MAIL_MARK`) requests exactly `Mail.Read`, `Calendars.Read`, `offline_access`
 
 ## Testing

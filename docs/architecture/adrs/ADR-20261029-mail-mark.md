@@ -30,14 +30,24 @@ We will add capability **`mail.mark`**:
   the cache was granted, so read tools keep working until re-consent.
 - **One narrowly typed write:** `GraphClient.set_message_read(id, is_read: bool)` sends
   `PATCH /me/messages/{id}` with body exactly `{"isRead": <bool>}`; the id is validated/encoded by
-  `validate_id`; the response body is discarded unread. No generic write method exists. Retries reuse
+  `validate_write_id` (strict `[A-Za-z0-9_\-=+]`, no `/`, no `%` in the segment); the response body is
+  discarded unread. No generic write method exists: the PATCH has its own code path.
+- **Enforcement is a production write guard** in the client's HTTP transport: any non-GET request is
+  rejected before sending unless it is `PATCH` to
+  `^https://graph\.microsoft\.com/v1\.0/me/messages/[A-Za-z0-9_\-=+]+$` with body exactly
+  `{"isRead": <bool>}`. Retries reuse
   the GET logic but only on 429/503 **with** `Retry-After` (safe: the PATCH is idempotent).
-  A test asserts it is the only non-GET request any registered tool can emit.
+  A runtime recording test (every registered tool called once) and an AST scan of `src/` are **smoke
+  checks** only; the guard is the enforcement.
 - **Tool:** `mark_read(ids: 1..50 unique ids, read: bool = true)` →
-  `{results: [{id, status: ok|not_found|error, error_code?}], updated: n}`. All ids are validated
+  `{results: [{id, status: ok|not_found|error, error_code?}], updated: n}`; `error` means outcome unknown
+  (not "unchanged"). One overall 60 s deadline per call; ids left when it expires → `error`/`timeout`.
+  INFO log of the changed count only (no ids). All ids are validated
   before any request. No message content is returned (ids are the caller's own). Annotations:
   `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=true`.
-  The change is **undo-able**: `mark_read(ids, read=false)` restores unread.
+  The change is **undo-able** per id (`read=false`), but hoot keeps **no record of the previous
+  state**, and by paging `list_messages` an agent can mark the whole mailbox read. MCP clients
+  SHOULD require user approval for `mark_read`. Flag + consent but over-scoped → tool absent + WARNING.
 
 ## Alternatives
 | Option | Pros | Cons | Why rejected |
@@ -51,7 +61,7 @@ We will add capability **`mail.mark`**:
 - Positive: one opt-in write with a fixed body; invisible unless doubly opted in per account.
 - Negative / residual risk: the **token** can move, edit and delete mail (not send). A bug or a
   compromised process holding the token could do so; hoot's code cannot (no such request is
-  constructible). Mitigated by opt-in per account, the only-PATCH test, and owner review of any
+  constructible). Mitigated by opt-in per account, the transport write guard, and owner review of any
   change to `graph/client.py` (high risk tier). Revoke at https://account.live.com/consent/Manage.
 - Turning the flag off later leaves `Mail.ReadWrite` consent in place: `hoot status` warns (excess
   scope) until the owner revokes consent and logs in again.

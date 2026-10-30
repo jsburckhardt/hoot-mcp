@@ -10,10 +10,11 @@ import inspect
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from pydantic.fields import FieldInfo
 
 
 class Kind(StrEnum):
@@ -73,7 +74,7 @@ class ToolSpec[I: BaseModel, O: BaseModel]:
             inspect.Parameter(
                 field_name,
                 inspect.Parameter.KEYWORD_ONLY,
-                annotation=field.annotation,
+                annotation=_published(field),
                 default=(
                     inspect.Parameter.empty
                     if field.is_required()
@@ -88,6 +89,22 @@ class ToolSpec[I: BaseModel, O: BaseModel]:
         call.__name__ = self.name
         call.__doc__ = self.description
         return call
+
+
+def _published(field: FieldInfo) -> Any:
+    """Field type plus its constraints/description, so the published schema matches the model.
+
+    Without this only the bare type reaches MCPServer's signature-derived schema and
+    e.g. ``min_length``/``max_length``/``uniqueItems`` would be silently dropped.
+    """
+    extra: dict[str, Any] = {}
+    if field.description is not None:
+        extra["description"] = field.description
+    if field.json_schema_extra is not None:
+        extra["json_schema_extra"] = field.json_schema_extra
+    if not field.metadata and not extra:
+        return field.annotation
+    return Annotated[(field.annotation, *field.metadata, Field(**extra))]
 
 
 ToolFactory = Callable[[Deps], Sequence[ToolSpec[Any, Any]]]

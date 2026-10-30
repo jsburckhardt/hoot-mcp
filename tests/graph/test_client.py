@@ -11,7 +11,7 @@ import httpx2
 import pytest
 
 from hoot.graph import GRAPH_BASE_URL, GraphClient, GraphError, Query
-from hoot.graph.client import is_allowed_next_link
+from hoot.graph.client import WriteGuardError, check_request, is_allowed_next_link
 from hoot.logging import QUIET_LOGGERS, setup_logging
 
 TOKEN = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"  # noqa: S105
@@ -473,7 +473,7 @@ def test_search_is_quoted_by_client() -> None:
 
 # --- set_message_read: the only write (ADR-20261029-mail-mark) -----------------
 
-MSG = "AAMk-ab+c/d="
+MSG = "AAMk-ab+c_d="
 
 
 async def _mark(c: GraphClient, *a: Any) -> None:
@@ -487,14 +487,33 @@ def test_set_message_read_exact_request(value: bool) -> None:
     assert run(_mark(rec.client(), MSG, value)) is None  # response body never returned
     (req,) = rec.requests
     assert req.method == "PATCH"
-    assert str(req.url) == f"{GRAPH_BASE_URL}/me/messages/AAMk-ab%2Bc%2Fd%3D"
+    assert str(req.url) == f"{GRAPH_BASE_URL}/me/messages/AAMk-ab+c_d="
     assert json.loads(req.content) == {"isRead": value}
     assert req.headers["content-type"] == "application/json"
     assert req.headers["authorization"] == f"Bearer {TOKEN}"
     assert "prefer" not in req.headers
 
 
-@pytest.mark.parametrize("bad", ["", "a b", "../x", "a?b", "x" * 513, 5, None])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "a b",
+        "../x",
+        "a?b",
+        "a/b",
+        "?",
+        "#",
+        "a#b",
+        "%2F",
+        "a%2Fb",
+        "..",
+        ".",
+        "x" * 513,
+        5,
+        None,
+    ],
+)
 def test_set_message_read_invalid_id_sends_nothing(bad: Any) -> None:
     rec = Recorder()
     with pytest.raises(GraphError) as exc:
@@ -539,3 +558,72 @@ def test_set_message_read_retries_only_with_retry_after() -> None:
 def test_client_exposes_no_generic_write_method() -> None:
     public = {n for n in dir(GraphClient) if not n.startswith("_")}
     assert public == {"aclose", "get", "paginate", "paginate_page", "set_message_read"}
+
+
+# --- transport write guard (production enforcement) ----------------------------
+
+WRITE_URL = f"{GRAPH_BASE_URL}/me/messages/AAMk-ab+c_d="
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_guard_allows_exact_mark_patch(value: bool) -> None:
+    check_request("PATCH", WRITE_URL, json.dumps({"isRead": value}).encode())
+
+
+def test_guard_allows_graph_get() -> None:
+    check_request("GET", f"{GRAPH_BASE_URL}/me/messages?%24top=5", b"")
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        *[(m, WRITE_URL, b'{"isRead": true}') for m in ("POST", "PUT", "DELETE", "patch", "HEAD")],
+        ("PATCH", f"{GRAPH_BASE_URL}/me/messages", b'{"isRead": true}'),
+        ("PATCH", f"{GRAPH_BASE_URL}/me/events/abc", b'{"isRead": true}'),
+        ("PATCH", f"{GRAPH_BASE_URL}/me/messages/abc/move", b'{"isRead": true}'),
+        ("PATCH", f"{GRAPH_BASE_URL}/me/messages/a%2Fb", b'{"isRead": true}'),
+        ("PATCH", f"{GRAPH_BASE_URL}/me/messages/abc?x=1", b'{"isRead": true}'),
+        ("PATCH", f"{GRAPH_BASE_URL}/me/messages/abc#f", b'{"isRead": true}'),
+        ("PATCH", "https://graph.microsoft.com/beta/me/messages/abc", b'{"isRead": true}'),
+        ("PATCH", "https://evil.example/v1.0/me/messages/abc", b'{"isRead": true}'),
+        ("PATCH", WRITE_URL, b'{"isRead": true, "subject": "x"}'),
+        ("PATCH", WRITE_URL, b'{"isRead": 1}'),
+        ("PATCH", WRITE_URL, b'{"isRead": "true"}'),
+        ("PATCH", WRITE_URL, b'{"flag": {}}'),
+        ("PATCH", WRITE_URL, b"{}"),
+        ("PATCH", WRITE_URL, b"[]"),
+        ("PATCH", WRITE_URL, b""),
+        ("PATCH", WRITE_URL, b"not json"),
+        ("GET", "https://evil.example/v1.0/me", b""),
+        ("GET", f"{GRAPH_BASE_URL}/me", b"x"),
+    ],
+)
+def test_guard_rejects(method: str, url: str, body: bytes) -> None:
+    with pytest.raises(WriteGuardError) as exc:
+        check_request(method, url, body)
+    assert exc.value.code == "invalid_input"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        ("POST", "/me/sendMail", {"json": {"message": {}}}),
+        ("DELETE", "/me/messages/abc", {}),
+        ("PUT", "/me/messages/abc", {"json": {"isRead": True}}),
+        ("PATCH", "/me/messages/abc", {"json": {"isRead": True, "importance": "high"}}),
+        ("PATCH", "/me/messages/abc", {"json": {"isRead": True}, "params": {"x": "1"}}),
+        ("PATCH", "/me/mailFolders/abc", {"json": {"isRead": True}}),
+    ],
+)
+def test_guard_blocks_before_sending_even_via_raw_http_client(
+    method: str, path: str, kwargs: dict[str, Any]
+) -> None:
+    rec = Recorder()
+
+    async def go() -> None:
+        async with rec.client() as c:
+            await c._http.request(method, GRAPH_BASE_URL + path, **kwargs)
+
+    with pytest.raises(WriteGuardError):
+        run(go())
+    assert rec.requests == []  # never reached the (mock) network transport

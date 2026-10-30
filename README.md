@@ -1,7 +1,7 @@
 # hoot-mcp
 
 Small, auditable [MCP](https://modelcontextprotocol.io) server (stdio) that gives an AI agent
-**read-only** access to the mail and calendar of a **personal Microsoft account**
+**read-only by default** access to the mail and calendar of a **personal Microsoft account**
 (Outlook.com / Hotmail / Live) via Microsoft Graph. The one optional write — marking messages
 read/unread — is off unless you enable it per account.
 
@@ -9,8 +9,8 @@ read/unread — is off unless you enable it per account.
 
 Giving an agent your mailbox is risky. hoot-mcp is built to keep that risk small and visible:
 
-- **Read-only in v1.** Only `Mail.Read`, `Calendars.Read` and `offline_access` are requested.
-  Write capabilities are designed to be opt-in, per capability, and need *both* a flag and consent.
+- **Read-only by default.** Only `Mail.Read`, `Calendars.Read` and `offline_access` are requested.
+  Write capabilities are opt-in, per capability, and need *both* a flag and consent.
 - **Bring your own app.** You register your own Azure app (public client, no secret); hoot ships
   no client ID and talks to nothing except Microsoft sign-in and Microsoft Graph.
 - **Tokens only in the OS keyring.** Exactly three keyring backends are allowed — Secret Service,
@@ -309,11 +309,16 @@ Design: [ADR scope-capability-model](docs/architecture/adrs/ADR-20261026-scope-c
 
 `mark_read(ids, read=true)` marks up to 50 messages (ids from `list_messages`/`search_messages`) as
 read — or unread with `read=false`, which also undoes it. It changes only the read flag and returns a
-status per id (`ok`, `not_found`, `error`), never message content.
+status per id (`ok`, `not_found`, `error`), never message content. `error` means the outcome is
+unknown — the flag may or may not have changed. One call has an overall 60 s budget; ids not done by
+then report `error`/`timeout`. hoot keeps no record of the previous read state, and an agent can page
+through and mark a whole mailbox 50 ids at a time, so **require client approval for `mark_read`**
+(don't auto-approve it). The server logs (INFO) only how many messages changed, never ids.
 
 Microsoft Graph has no narrower permission for this than **`Mail.ReadWrite`**, which also allows
 moving and deleting mail (not sending). hoot itself can only ever send
-`PATCH /me/messages/{id}` with `{"isRead": true|false}`, but the token could do more if stolen —
+`PATCH /me/messages/{id}` with `{"isRead": true|false}` (a guard in the HTTP transport blocks any other
+non-GET request before it is sent), but the token could do more if stolen —
 so enable it only for the accounts that need it ([ADR mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md)).
 
 Per account:

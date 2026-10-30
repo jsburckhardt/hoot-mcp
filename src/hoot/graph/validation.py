@@ -14,6 +14,7 @@ MAX_ID_LENGTH: Final = 512
 MAX_SEARCH_LENGTH: Final = 256
 MAX_RANGE: Final = timedelta(days=366)
 _ID_RE: Final = re.compile(r"[A-Za-z0-9=_\-+/]+")
+_WRITE_ID_RE: Final = re.compile(r"[A-Za-z0-9_\-=+]+")
 
 
 def validate_id(value: str) -> str:
@@ -25,6 +26,24 @@ def validate_id(value: str) -> str:
     ):
         raise GraphError("invalid_input")
     return quote(value, safe="")
+
+
+def validate_write_id(value: str) -> str:
+    """Strict id check for the write path: ``[A-Za-z0-9_-=+]`` only (no ``/``).
+
+    Returns the id as a path segment that needs no percent-encoding (``=``/``+``
+    are valid path characters), so the result never contains ``%``.
+    """
+    if (
+        not isinstance(value, str)
+        or not 0 < len(value) <= MAX_ID_LENGTH
+        or _WRITE_ID_RE.fullmatch(value) is None
+    ):
+        raise GraphError("invalid_input")
+    segment = quote(value, safe="=+")
+    if segment != value or "%" in segment:
+        raise GraphError("invalid_input")
+    return segment
 
 
 def search_term(value: str) -> str:

@@ -125,6 +125,13 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
                 login_cmd,
             )
             continue
-        if not over_scoped:
-            selected.append(cap)
+        if over_scoped:
+            _log.warning(
+                "%s is set and its scope is granted, but granted scopes exceed the enabled "
+                "capabilities; write tools not registered. Revoke consent at "
+                "https://account.live.com/consent/Manage and log in again.",
+                cap.flag,
+            )
+            continue
+        selected.append(cap)
     return selected

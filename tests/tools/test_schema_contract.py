@@ -71,10 +71,21 @@ async def test_mark_read_schema_contract() -> None:
     assert ins.get("additionalProperties") is False
     assert set(ins["properties"]) == {"ids", "read"}
     assert ins["required"] == ["ids"]
-    assert ins["properties"]["ids"]["type"] == "array"
+    ids = ins["properties"]["ids"]
+    assert ids["type"] == "array"
+    assert ids["items"] == {"type": "string"}
+    assert (ids["minItems"], ids["maxItems"], ids["uniqueItems"]) == (1, 50, True)
     assert ins["properties"]["read"]["default"] is True
     jsonschema.validate({"ids": ["a"], "read": False}, ins)
-    # 1..50 / unique / id charset are enforced by the handler (tests/tools/test_mail_mark.py).
+    bad_inputs: list[dict[str, list[str]]] = [
+        {"ids": []},
+        {"ids": ["a", "a"]},
+        {"ids": [f"i{n}" for n in range(51)]},
+    ]
+    for bad_in in bad_inputs:
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad_in, ins)
+    # The id charset is enforced by the handler (tests/tools/test_mail_mark.py).
     good = {"results": [{"id": "a", "status": "not_found", "error_code": None}], "updated": 0}
     jsonschema.validate(good, out)
     with pytest.raises(jsonschema.ValidationError):
