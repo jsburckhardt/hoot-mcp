@@ -18,3 +18,6 @@ Round 1 (fresh-context reviewer on the v0.3 diff). All findings resolved in
 | 10 | README opening said "read-only" | "read-only by default" | README.md |
 
 Gates (devcontainer): `uv lock --check`, `ruff format --check`, `ruff check`, `mypy`, `pytest` (1099 passed), `uv build`; `git diff --check` on host.
+
+## Round 2
+No blockers/majors. Live metadata check (owner's two accounts, 400 ids across inbox/sent/archive/deleted): all ids match the strict write charset; only `-`, `_`, `=` observed (no `/` or `+`). Backlog: README note that ids with `/` cannot be marked.
