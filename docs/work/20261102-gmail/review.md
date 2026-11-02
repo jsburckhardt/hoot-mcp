@@ -34,3 +34,6 @@ and **CLIENT/DOCS** (CC-google-client, README, CHANGELOG). All findings applied 
 ## Docs touched
 CC-google-auth and CC-google-client Amendments, README (login, logout, consent, Hermes, differences),
 CHANGELOG, `llms.txt` (graph package now includes the shared size cap).
+
+## Round 2
+1 major: exact granted-scope equality could lock users out and revoke all grants when Google merges previously granted scopes (e.g. `gmail.modify` from an earlier mark-enabled login) or identity scopes (`openid`, `userinfo.*`) into the token response. Fixed by orchestrator: `classify_granted` refuses (revoke, store nothing) only on missing requested scopes or unknown extras; identity scopes are dropped; known hoot Google scopes are kept and surface via `hoot status` over-scope warning while registry/write guard keep gating writes. Tests added. Minor accepted: OAuth token/revoke client response size uncapped (fixed small Google endpoints).

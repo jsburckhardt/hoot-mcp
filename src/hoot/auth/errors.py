@@ -17,7 +17,7 @@ MESSAGES: Final[dict[str, str]] = {
         "The signed-in Microsoft account is not the one given with --expect; nothing was stored."
     ),
     "scope_mismatch": (
-        "Microsoft did not grant exactly the requested permissions; the grant was revoked and "
+        "Microsoft did not grant the requested permissions; the grant was revoked and "
         "nothing was stored. Run `hoot login` again and allow every requested permission."
     ),
 }

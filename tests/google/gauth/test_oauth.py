@@ -343,8 +343,8 @@ def test_no_login_hint_without_expect(google: FakeGoogle, mem_keyring: MemoryKey
         (GMAIL_READONLY, f"Missing: {CALENDAR_EVENTS_READONLY}."),  # granular box unticked
         (CALENDAR_EVENTS_READONLY, f"Missing: {GMAIL_READONLY}."),
         (
-            f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} {GMAIL_MODIFY}",
-            f"Not requested: {GMAIL_MODIFY}.",
+            f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} https://www.googleapis.com/auth/drive",
+            "Not requested: https://www.googleapis.com/auth/drive.",
         ),
         (
             f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} <script>",
@@ -366,6 +366,37 @@ def test_granted_scope_mismatch_revokes_and_stores_nothing(
     assert google.forms(oauth.REVOKE_URL) == [{"token": REFRESH}]
     assert oauth.PROFILE_URL not in [u for _, u, _ in google.requests]
     assert mem_keyring.store == {}
+
+
+@pytest.mark.parametrize(
+    ("granted", "stored"),
+    [
+        # identity scopes Google may merge in are accepted and dropped
+        (
+            f"openid {GMAIL_READONLY} https://www.googleapis.com/auth/userinfo.email "
+            f"{CALENDAR_EVENTS_READONLY}",
+            {GMAIL_READONLY, CALENDAR_EVENTS_READONLY},
+        ),
+        # a previously granted hoot scope (mark_read login earlier) is kept, not revoked
+        (
+            f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} {GMAIL_MODIFY}",
+            {GMAIL_READONLY, CALENDAR_EVENTS_READONLY, GMAIL_MODIFY},
+        ),
+    ],
+)
+def test_benign_extra_scopes_accepted_without_revoke(
+    google: FakeGoogle, mem_keyring: MemoryKeyring, granted: str, stored: set[str]
+) -> None:
+    google.token_body["scope"] = granted
+    prompt = PromptCapture()
+    _visit(prompt)
+    _login(gconfig(), prompt)
+    assert google.forms(oauth.REVOKE_URL) == []
+    assert len(mem_keyring.store) >= 1
+    _, ok = oauth.classify_granted(
+        [GMAIL_READONLY, CALENDAR_EVENTS_READONLY], frozenset(granted.split())
+    )
+    assert ok == frozenset(stored)
 
 
 def test_scope_mismatch_helper() -> None:

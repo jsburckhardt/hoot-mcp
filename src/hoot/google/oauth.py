@@ -36,6 +36,8 @@ import httpx2
 from hoot.auth import store
 from hoot.auth.errors import AuthError
 from hoot.config import (
+    CALENDAR_EVENTS,
+    CALENDAR_EVENTS_READONLY,
     CAP_MAIL_MARK,
     ENV_ALLOW_MAIL_MARK,
     GMAIL_MODIFY,
@@ -159,6 +161,43 @@ def build_auth_url(
 _SCOPE_NAME_RE: Final = re.compile(
     r"^(?:https://www\.googleapis\.com/auth/[a-z0-9._-]{1,64}|openid|email|profile)$"
 )
+
+
+_IDENTITY_SCOPES: Final = frozenset(
+    {
+        "openid",
+        "email",
+        "profile",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+    }
+)
+_KNOWN_GOOGLE_SCOPES: Final = frozenset(
+    {GMAIL_READONLY, GMAIL_MODIFY, CALENDAR_EVENTS_READONLY, CALENDAR_EVENTS}
+)
+
+
+def classify_granted(
+    requested: list[str], granted: frozenset[str]
+) -> tuple[str | None, frozenset[str]]:
+    """Check a token response's scopes against the request.
+
+    Returns ``(problem, stored)``. ``problem`` is a safe description when the
+    grant must be refused (a requested scope is missing — an unticked granular
+    consent box — or an unrecognised extra appears); else ``None``. Google may
+    merge scopes this client was granted earlier (e.g. ``gmail.modify`` from a
+    previous login with ``HOOT_ALLOW_MAIL_MARK``) and identity scopes into the
+    response: identity scopes are dropped, hoot's own known scopes are kept in
+    ``stored`` so ``hoot status`` and the registry's over-scope checks see them
+    (the write guard and registry still gate writes by config).
+    """
+    want = frozenset(requested)
+    missing = sorted(want - granted)
+    extra = granted - want - _IDENTITY_SCOPES
+    unknown = extra - _KNOWN_GOOGLE_SCOPES
+    if missing or unknown:
+        return scope_mismatch(requested, want - frozenset(missing) | unknown), frozenset()
+    return None, (granted - _IDENTITY_SCOPES)
 
 
 def scope_mismatch(requested: list[str], granted: frozenset[str]) -> str | None:
@@ -516,12 +555,13 @@ async def login(
             if refresh:
                 await _revoke(http, refresh)
             raise _err("login_failed", config)
-        mismatch = scope_mismatch(scopes, frozenset(scope.split()))
+        mismatch, granted_scopes = classify_granted(scopes, frozenset(scope.split()))
         if mismatch is not None:
             await _revoke(http, refresh)  # best-effort; nothing stored
             raise AuthError(
                 "scope_mismatch", config.account, provider=PROVIDER_GOOGLE, detail=mismatch
             )
+        scope = " ".join(sorted(granted_scopes))
         try:
             email = await _profile_email(http, access)
         except AuthError:
