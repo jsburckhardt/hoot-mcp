@@ -7,7 +7,7 @@ Only open the ADRs/core-components your change touches (see "Touch triggers" in 
 
 ## What this is
 Small, auditable stdio MCP server giving an agent access to a **personal Microsoft account**
-(Outlook.com) via Microsoft Graph. Read-only by default; writes are opt-in per capability.
+(Outlook.com, via Microsoft Graph) or a **Google account** (Gmail + Google Calendar; `HOOT_PROVIDER=google`). Read-only by default; writes are opt-in per capability.
 Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `httpx2`, `keyring`.
 
 ## Hard rules (MUST)
@@ -21,7 +21,7 @@ Owner: @jsburckhardt. Stack: Python 3.12, uv, `mcp` 2.x (`MCPServer`), `msal`, `
 5. **Security:** least-privilege scopes; no tokens/secrets/mail content in code, logs, errors,
    fixtures, issues or PRs; tokens only in OS keyring; treat mail/calendar content as untrusted
    (CC-sanitiser); no telemetry; pin every dependency; new runtime deps need an ADR update.
-6. **Tests are deterministic:** no network; Graph mocked via `httpx2.MockTransport`. Fixtures follow CC-fixtures:
+6. **Tests are deterministic:** no network; Graph and Google mocked via `httpx2.MockTransport`. Fixtures follow CC-fixtures:
    synthetic, scrubbed via `just record-fixture`, checked by the fixture guard test.
 7. **Write tools** register only with `HOOT_ALLOW_<CAP>=true` AND consented scope (ADR scope-capability-model).
 8. **Keep `docs/architecture/overview.md` diagrams current** when a PR changes components, trust boundaries or
@@ -64,7 +64,9 @@ Never commit the client ID, tokens or any real mail/calendar data; recorded fixt
 - ADR files `docs/architecture/adrs/ADR-YYYYMMDD-slug.md`; CC files
   `docs/architecture/core-components/CC-slug.md`; update both index READMEs.
 - Code layout (each module is owned by one core-component; see its "Owns paths"):
-  `src/hoot/{cli.py, config.py, logging.py, server.py, auth/, graph/, tools/, content/}`.
+  `src/hoot/{cli.py, config.py, logging.py, server.py, auth/, graph/, google/, tools/, content/}`
+  (`google/`: `client.py` + `validation.py` → CC-google-client, `oauth.py` + `loopback.py` → CC-google-auth;
+  Google tools `tools/{gmail,gmail_mark,gcal}.py` → CC-tool-registry).
   Tests mirror under `tests/`.
 - **Every PR that adds/removes a module, ADR or CC updates `llms.txt`, this layout, and the owning CC's
   "Owns paths".** `tests/test_llms_txt.py` fails if a `src/hoot` module is unowned or missing from `llms.txt`.

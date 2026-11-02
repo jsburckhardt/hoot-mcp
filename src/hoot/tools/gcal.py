@@ -26,8 +26,6 @@ from hoot.graph.validation import search_term
 from hoot.tools._meta import parse_datetime
 from hoot.tools.base import Deps, Kind, ToolSpec
 from hoot.tools.calendar import (
-    LIST_MAX_PAGES,
-    SEARCH_MAX_PAGES,
     SEARCH_SCAN_LIMIT,
     AttendeeMeta,
     EventsOut,
@@ -174,6 +172,8 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
     config: Config = tool_deps.config
     tz = config.timezone
 
+    # Google's page size is the requested count (≤100), so one page answers both
+    # tools; a pending nextPageToken is the truncated / scan_capped signal.
     async def list_events(inp: ListEventsIn) -> EventsOut:
         start, end = _range(inp, config)
         items, truncated = await google.list_events(
@@ -182,7 +182,7 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             time_zone=tz,
             q=None,
             max_results=inp.limit,
-            max_pages=LIST_MAX_PAGES,
+            max_pages=1,
         )
         return summaries(items[: inp.limit], tz, truncated or len(items) > inp.limit)
 
@@ -195,7 +195,7 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             time_zone=tz,
             q=term,
             max_results=SEARCH_SCAN_LIMIT,
-            max_pages=SEARCH_MAX_PAGES,
+            max_pages=1,
         )
         scanned = items[:SEARCH_SCAN_LIMIT]
         capped = capped or len(items) > SEARCH_SCAN_LIMIT

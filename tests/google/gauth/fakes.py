@@ -23,9 +23,9 @@ import hoot.auth.store as store
 import hoot.google.oauth as oauth
 from hoot.config import CALENDAR_EVENTS_READONLY, GMAIL_MODIFY, GMAIL_READONLY, Config
 
-G_CLIENT_ID = "123456789012-abcdefghijklmnop0123456789abcdef.apps.googleusercontent.com"
-G_SECRET = "GOCSPX-FAKEsecretFAKEsecret0123"  # noqa: S105 - fake
-AUTH_CODE = "4/0FAKEauthCODEfake-0123456789"
+G_CLIENT_ID = "123456789012-fakeclient01.apps.googleusercontent.com"
+G_SECRET = "FAKEsecretFAKEsecret0123"  # noqa: S105 - fake
+AUTH_CODE = "FAKEauthCODEfake-0123456789"
 ACCESS = "ya29.FAKE-ACCESS-TOKEN-a1b2"
 REFRESH = "1//FAKE-REFRESH-TOKEN-c3d4"
 NEW_ACCESS = "ya29.FAKE-ACCESS-TOKEN-NEW-e5f6"

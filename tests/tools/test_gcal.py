@@ -54,7 +54,7 @@ async def test_list_events_mapping_and_parameters() -> None:
     assert kwargs["time_min"] == datetime(2026, 2, 9, tzinfo=tz)
     assert kwargs["time_max"] - kwargs["time_min"] == timedelta(days=7)
     assert kwargs["time_min"].utcoffset() == timedelta(hours=11)  # naive -> HOOT_TIMEZONE
-    assert (kwargs["time_zone"], kwargs["q"], kwargs["max_pages"]) == ("Australia/Sydney", None, 5)
+    assert (kwargs["time_zone"], kwargs["q"], kwargs["max_pages"]) == ("Australia/Sydney", None, 1)
     assert kwargs["max_results"] == 10
     single, occurrence, allday = out.events
     assert single.id == "fakeevent1" and single.type == "singleInstance"
@@ -109,7 +109,7 @@ async def test_search_events_server_side_query() -> None:
     client = FakeGoogleClient(events=items, events_truncated=True)
     out = await call(client, "search_events", **RANGE, query="sync", limit=1)
     kwargs = client.calls[0][1]
-    assert kwargs["q"] == "sync" and kwargs["max_results"] == 100 and kwargs["max_pages"] == 5
+    assert kwargs["q"] == "sync" and kwargs["max_results"] == 100 and kwargs["max_pages"] == 1
     assert out.scanned == 3 and out.scan_capped is True
     assert out.scanned_until == "2026-02-13T00:00:00"  # last scanned: all-day start
     assert out.truncated is True and len(out.events) == 1

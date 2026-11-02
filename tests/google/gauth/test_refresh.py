@@ -7,7 +7,13 @@ import json
 import time
 
 import pytest
-from google_auth_fakes import (
+
+import hoot.auth as auth
+import hoot.google.oauth as oauth
+from hoot.auth.errors import AuthError
+from hoot.config import GMAIL_MODIFY
+
+from .fakes import (
     ACCESS,
     EMAIL,
     G_SECRET,
@@ -23,11 +29,6 @@ from google_auth_fakes import (
     entry,
     gconfig,
 )
-
-import hoot.auth as auth
-import hoot.google.oauth as oauth
-from hoot.auth.errors import AuthError
-from hoot.config import GMAIL_MODIFY
 
 SERVICE = "hoot-mcp"
 

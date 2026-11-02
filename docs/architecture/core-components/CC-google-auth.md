@@ -1,8 +1,8 @@
 # CC-google-auth: Google OAuth (loopback + PKCE) and token refresh
 
-- **Status:** Proposed (code lands in the #42 implementation PR)
+- **Status:** Accepted
 - **Type:** component
-- **Owns paths:** `src/hoot/google/oauth.py`, `src/hoot/google/loopback.py`, `tests/google/auth/**`
+- **Owns paths:** `src/hoot/google/oauth.py`, `src/hoot/google/loopback.py`, `tests/google/gauth/**`
 - **Related ADRs:** ADR-20261102-google-oauth, ADR-20261102-google-provider, ADR-20261026-auth-token-storage, ADR-20261028-multi-account
 
 ## Purpose
@@ -41,6 +41,12 @@ New work touches this component if it:
 ## Testing
 `httpx2.MockTransport` for token/revoke/profile; real listener on 127.0.0.1 in tests (no external network);
 forged state, wrong port/host/path, duplicate params, replay, timeout, `error=` paths. `just test`.
+
+## Amendments
+- 2026-11-02 (#42 implementation): `logout(config) -> tuple[bool, bool]` is reached through
+  `hoot.auth.logout_detail`; errors are `AuthError(code, account, provider="google", hint=...)` (CC-auth
+  Amendments). Tests live in `tests/google/gauth/` (a package, so its `fakes` module cannot clash with
+  `tests/auth/fakes.py` under pytest or mypy).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

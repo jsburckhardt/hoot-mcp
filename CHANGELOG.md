@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-02
+
+### Added
+- Google provider (#42): `HOOT_PROVIDER=google` serves a Gmail + Google Calendar account with the same 7 read
+  tools and the opt-in `mark_read` (same names and output models). Config `HOOT_GOOGLE_CLIENT_ID` /
+  `HOOT_GOOGLE_CLIENT_SECRET` (own Desktop-app OAuth client); scopes `gmail.readonly` +
+  `calendar.events.readonly`, `gmail.modify` instead of `gmail.readonly` with `HOOT_ALLOW_MAIL_MARK`
+  ([ADR-20261102-google-provider](docs/architecture/adrs/ADR-20261102-google-provider.md)).
+- `hoot login|status|logout --provider google`: loopback (`127.0.0.1`) + PKCE sign-in with a hidden paste
+  fallback for headless hosts, `--browser`, `--expect`; tokens in the OS keyring under a Google-only entry;
+  `logout` also revokes the grant ([ADR-20261102-google-oauth](docs/architecture/adrs/ADR-20261102-google-oauth.md)).
+- `GoogleClient`: typed Gmail/Calendar GETs plus one modify POST, strict id validation, `pageToken` paging,
+  bounded retries (429/503/rate-limit 403 with `Retry-After`).
+- README "Google (Gmail + Calendar) setup" (Cloud console, publishing status, headless login, MCP client
+  examples, differences from Outlook, troubleshooting); Google fixtures and an end-to-end Google test.
+
+### Security
+- Google transport write guard: only GETs to the Gmail `users/me` and primary-calendar events prefixes, and
+  `POST …/messages/{hex id}/modify` with exactly `{"removeLabelIds":["UNREAD"]}` / `{"addLabelIds":["UNREAD"]}`.
+- `gmail.modify` can send mail; `hoot login` warns when `HOOT_ALLOW_MAIL_MARK` is set for Google.
+- No new dependencies (Google over `httpx2`).
+
 ### Security
 - `mark_read` hardening (#40 review): a write guard in the Graph client transport rejects every non-GET request
   except `PATCH /me/messages/{id}` with body exactly `{"isRead": bool}` before sending; write-path ids must match

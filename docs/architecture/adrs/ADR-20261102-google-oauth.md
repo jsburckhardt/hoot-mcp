@@ -1,6 +1,6 @@
 # ADR-20261102-google-oauth: Google sign-in via loopback + PKCE on httpx2, tokens in keyring
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-02
 - **Work item:** docs/work/20261102-gmail (issue #42)
 - **Supersedes:** — (extends ADR-20261026-auth-token-storage and ADR-20261028-multi-account to a second provider)
@@ -95,3 +95,8 @@ We will:
 ## Related
 - Core-components: CC-google-auth, CC-auth, CC-config, CC-cli, CC-logging
 - ADRs: ADR-20261102-google-provider, ADR-20261026-auth-token-storage, ADR-20261028-multi-account, ADR-20261026-runtime-stack
+
+## Amendments
+- 2026-11-02 (#42 implementation): `hoot logout --provider google` reports removal and revocation separately
+  (`hoot.auth.logout_detail`); `AuthError` carries `provider` and a fixed `hint` key so messages name
+  `hoot login --provider google` and the Testing-mode 7-day expiry. Status Accepted with the implementation PR.

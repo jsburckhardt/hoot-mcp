@@ -8,9 +8,10 @@ from collections.abc import Coroutine
 from typing import Any
 
 import pytest
-from google_auth_fakes import http_get
 
 from hoot.google.loopback import HOST, Listener
+
+from .fakes import http_get
 
 
 def run[T](coro: Coroutine[Any, Any, T]) -> T:

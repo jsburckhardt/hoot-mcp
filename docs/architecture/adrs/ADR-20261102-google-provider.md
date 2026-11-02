@@ -1,6 +1,6 @@
 # ADR-20261102-google-provider: Google (Gmail + Calendar) as a second provider per server
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-02
 - **Work item:** docs/work/20261102-gmail (issue #42)
 - **Supersedes:** — (amends ADR-20261026-scope-capability-model and ADR-20261029-mail-mark per provider)
@@ -102,7 +102,7 @@ annual CASA assessment) is Google vetting an app for distribution and is out of 
   (ADR-20261102-google-oauth). `accounts.google.com` is never called by hoot.
 - Errors map to the existing fixed `GraphError` codes (renamed concept "provider error", same class):
   400→`invalid_input`, 401→`auth_required`, 403 with reason `rateLimitExceeded`/`userRateLimitExceeded`→`throttled`
-  (after retries), other 403→`forbidden`, 404→`not_found`, 429/5xx with `Retry-After`→ retried ≤3 then `throttled`.
+  (after retries), other 403→`forbidden`, 404→`not_found`, 429/503 (and rate-limit 403) with `Retry-After` → retried ≤3 then `throttled` (see Amendments).
   Correlation id: none is exposed by Google; messages carry no request id.
 
 ### Module layout
@@ -131,3 +131,10 @@ tools `src/hoot/tools/{gmail.py, gmail_mark.py, gcal.py}` (reuse models from `ma
 ## Related
 - Core-components: CC-google-client, CC-google-auth, CC-tool-registry, CC-config, CC-cli, CC-fixtures
 - ADRs: ADR-20261102-google-oauth, ADR-20261026-scope-capability-model, ADR-20261029-mail-mark, ADR-20261028-multi-account, ADR-20261026-untrusted-content
+
+## Amendments
+- 2026-11-02 (#42 implementation): the Google client retries only 429, 503 and rate-limit 403 responses that
+  carry `Retry-After` (≤3); other 5xx are not retried. Registry: `Capability.scopes` and `.factories` are keyed by
+  provider, `scope_key` compares Google scopes exactly, `ToolDeps` gains `require_graph()`/`require_google()`
+  (CC-tool-registry Amendments). `list_events`/`search_events` request one page of `limit` / 100 events instead of 50 × ≤5 pages (same output; `truncated` / `scan_capped` = `nextPageToken` pending). Status Accepted with the implementation PR; the 7-day refresh claim for
+  In-production unverified apps is still pending live confirmation (plan AC-12).

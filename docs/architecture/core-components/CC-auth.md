@@ -61,5 +61,16 @@ Package `hoot.auth` (as built in #6):
 ## Testing
 Fake MSAL app (replaces `core._build_app`) + in-memory keyring allowlisted per test; plus a real `msal.PublicClientApplication` with an injected stub `http_client` answering the consumers openid-configuration, instance discovery, devicecode and token endpoints (unhandled requests fail the test). `just test`.
 
+## Amendments
+- 2026-11-02 (#42 implementation):
+  - Provider dispatch on `config.provider` for `get_access_token`, `granted_scopes`, `status`, `login`, `logout`.
+  - `login(config, prompt, expect=None, *, read_paste=None, open_browser=False)`: Google-only arguments are
+    keyword-only; Microsoft ignores them.
+  - `logout_detail(config) -> tuple[bool, bool | None]` (removed, revoked; `None` = Microsoft never revokes);
+    `logout(config) -> bool` keeps its signature. `consent_url(config)` returns the provider's consent page
+    (Microsoft account consent page / Google `myaccount.google.com/permissions`).
+  - `AuthError(code, account=None, *, provider="microsoft", hint=None)`: the message names the provider and its
+    login command; `hint` is a fixed key (e.g. the Google 7-day Testing expiry) — never server text.
+
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

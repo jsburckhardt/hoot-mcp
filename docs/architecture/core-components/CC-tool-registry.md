@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Type:** component
-- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**`, `tests/tools/**`
+- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**` (incl. Google tools `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py`
 - **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack, ADR-20261029-mail-mark
 
 ## Purpose
@@ -149,6 +149,21 @@ All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
 
 ## Testing
 Contract + gating tests; `just test`.
+
+## Amendments
+- 2026-11-02 (#42 implementation):
+  - `Capability.scopes` is provider-keyed (`Mapping[str, frozenset[str]]`, `scopes_for(provider)`), like
+    `Capability.factories` (`factories_for(provider)`); a provider without an entry cannot enable the capability
+    (Google `calendar.write`).
+  - `scope_key(scope, provider="microsoft")`: Microsoft lower-cases and drops Graph prefixes; Google strips only
+    (scope URLs compared exactly). OIDC scopes are dropped from the grant only for Microsoft.
+  - `ToolDeps(graph: GraphClient | None, config, google: GoogleClient | None = None)` with `require_graph()` /
+    `require_google()` (`TypeError` on wiring bugs) and `aclose()` closing whichever client exists.
+  - Google tools: `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py` (same tool names and output models).
+    `gcal` asks the client for one page of `limit` (list) or 100 (search) events; a pending `nextPageToken` is
+    the `truncated` / `scan_capped` signal.
+  - `tests/test_google_e2e.py`: env → `build_server` → MCP client → all 8 tools → real `GoogleClient` and write
+    guard → fake transport; a Microsoft config reaches only Graph.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

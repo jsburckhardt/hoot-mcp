@@ -21,6 +21,10 @@ flowchart LR
             Auth["auth/core.py<br/>MSAL device code, silent token<br/>CC-auth"]
             Store["auth/store.py<br/>keyring allowlist, timeout, busy lock<br/>CC-auth"]
             GC["graph/client.py, query.py, validation.py<br/>GraphClient, typed Query<br/>CC-graph-client"]
+            GTools["tools/gmail.py, gmail_mark.py, gcal.py<br/>Google handlers (same tool names)<br/>CC-tool-registry"]
+            GOA["google/oauth.py, loopback.py<br/>loopback + PKCE, refresh, revoke<br/>CC-google-auth"]
+            GGC["google/client.py, validation.py<br/>GoogleClient + _GoogleWriteGuard<br/>CC-google-client"]
+            LB["127.0.0.1:random port<br/>(only during hoot login)"]
         end
         KR[("OS keyring<br/>Secret Service / macOS Keychain")]
     end
@@ -28,31 +32,50 @@ flowchart LR
         Login["login.microsoftonline.com/consumers"]
         Graph["graph.microsoft.com/v1.0"]
     end
+    subgraph G["Google cloud"]
+        GAcc["accounts.google.com<br/>(user's browser only)"]
+        GTok["oauth2.googleapis.com<br/>token / revoke"]
+        GApi["gmail.googleapis.com/gmail/v1/users/me<br/>www.googleapis.com/calendar/v3/calendars/primary/events"]
+    end
 
     Agent <-- "JSON-RPC over stdin/stdout" --> Srv
     CLI --> Cfg & Log
     CLI -- serve --> Srv
     CLI -- login/logout/status --> Auth
-    Srv --> Reg --> Tools
-    Srv -- "make_deps" --> Deps --> GC
+    Srv --> Reg
+    Reg -- "HOOT_PROVIDER=microsoft" --> Tools
+    Reg -- "HOOT_PROVIDER=google" --> GTools
+    Srv -- "make_deps (one client per provider)" --> Deps
+    Deps --> GC & GGC
     Tools --> GC
     Tools --> San
+    GTools --> GGC
+    GTools --> San
     GC -- "token_provider" --> Auth
+    GGC -- "token_provider" --> Auth
+    Auth -- "provider=google" --> GOA
     Auth --> Store --> KR
+    GOA --> Store
     Auth -- "HTTPS (MSAL)" --> Login
     GC -- "HTTPS (httpx2)" --> Graph
+    GOA -- "HTTPS (httpx2): token, revoke, profile" --> GTok
+    GOA --- LB
+    GAcc -. "browser redirect" .-> LB
+    GGC -- "HTTPS (httpx2), guarded" --> GApi
 
     classDef untrusted fill:#fde2e2,stroke:#c00;
     classDef secret fill:#fff3cd,stroke:#b8860b;
-    class Graph untrusted;
+    class Graph,GApi untrusted;
     class KR,Store secret;
 ```
 
 Trust notes:
-- **Untrusted input:** everything returned by Graph (mail/calendar content) and every tool argument from the agent.
+- **Untrusted input:** everything returned by Graph or Gmail/Calendar (mail/calendar content) and every tool argument from the agent.
   Content reaches the agent only inside an `Envelope` (per-response nonce); metadata is re-validated (`_meta.py`).
-- **Secrets:** the MSAL token cache exists only in the OS keyring (allowlisted backends). Tokens never reach
+- **Secrets:** the MSAL token cache and the Google token entry exist only in the OS keyring (allowlisted backends). Tokens never reach
   stdout, logs or errors.
+- **Google login listener:** `127.0.0.1` only, random port, open only while `hoot login` waits (≤5 min); state +
+  PKCE bind the redirect to that attempt. The server never starts a sign-in.
 - **stdout** carries MCP protocol frames only; all logs go to stderr through `RedactionFilter`.
 
 ## `hoot login` (device code)
@@ -83,6 +106,42 @@ sequenceDiagram
     CLI-->>User: "Signed in as …" (stderr)
 ```
 
+## `hoot login --provider google` (loopback + PKCE, ADR-20261102-google-oauth)
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant CLI as cli._cmd_login
+    participant OA as google.oauth.login
+    participant LB as google.loopback.Listener (127.0.0.1, port 0)
+    participant Browser as Browser (any device)
+    participant Tok as oauth2.googleapis.com
+    participant Gm as gmail.googleapis.com (profile)
+    participant Store as auth.store
+
+    User->>CLI: hoot login --provider google --account NAME --expect ADDR
+    CLI->>OA: login(config, prompt, read_paste, expect)
+    OA->>OA: pkce_pair (S256), state (secrets), request_scopes
+    OA->>LB: bind 127.0.0.1:0
+    OA-->>User: auth URL (stderr) + hidden paste prompt
+    User->>Browser: open URL, approve (unverified-app warning once)
+    alt same machine or ssh -L
+        Browser->>LB: GET /?state=…&code=…
+    else headless
+        User->>OA: paste the 127.0.0.1 URL from the address bar
+    end
+    OA->>OA: first valid result wins, state compared in constant time
+    OA->>Tok: POST token (code, verifier, client id/secret)
+    Tok-->>OA: access + refresh token, granted scope
+    OA->>Gm: GET users/me/profile
+    alt --expect mismatch
+        OA->>Tok: POST revoke (best-effort), store nothing
+    else ok
+        OA->>Store: save google:client_id:account (keyring)
+    end
+    OA-->>CLI: address
+```
+
 ## `hoot serve` startup and capability gating
 
 ```mermaid
@@ -103,8 +162,9 @@ sequenceDiagram
     CLI->>Srv: run_stdio(config, scopes, make_deps(config))
     Srv->>Srv: setup_logging (stderr, redaction)
     Srv->>Reg: select_capabilities(config, scopes)
-    Note over Reg: READ caps → always<br/>WRITE caps → flag AND scope granted AND not over-scoped<br/>(mail.mark: flag without Mail.ReadWrite → WARNING hoot login --account NAME,<br/>calendar.write inert)
+    Note over Reg: READ caps → always<br/>WRITE caps → flag AND scope granted AND not over-scoped<br/>(scopes per HOOT_PROVIDER: mail.mark = Mail.ReadWrite or gmail.modify,<br/>calendar.write inert)
     Reg-->>Srv: capabilities
+    Note over Srv: factories_for(config.provider): microsoft → mail/calendar/mail_mark,<br/>google → gmail/gcal/gmail_mark, ToolDeps holds only that provider's client
     loop each ToolSpec
         Srv->>Srv: _check_spec (kind, Envelope for content, extra=forbid, write annotations) → add_tool
     end

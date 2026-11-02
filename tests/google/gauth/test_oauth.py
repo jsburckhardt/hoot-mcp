@@ -12,7 +12,14 @@ from typing import Any
 
 import httpx2
 import pytest
-from google_auth_fakes import (
+
+import hoot.auth as auth
+import hoot.auth.store as store
+import hoot.google.oauth as oauth
+from hoot.auth.errors import AuthError
+from hoot.config import CALENDAR_EVENTS_READONLY, GMAIL_MODIFY, GMAIL_READONLY, Config
+
+from .fakes import (
     ACCESS,
     AUTH_CODE,
     EMAIL,
@@ -31,12 +38,6 @@ from google_auth_fakes import (
     no_paste,
     url_params,
 )
-
-import hoot.auth as auth
-import hoot.auth.store as store
-import hoot.google.oauth as oauth
-from hoot.auth.errors import AuthError
-from hoot.config import CALENDAR_EVENTS_READONLY, GMAIL_MODIFY, GMAIL_READONLY, Config
 
 SERVICE = "hoot-mcp"
 MS_CLIENT = "00000000-0000-0000-0000-000000000001"

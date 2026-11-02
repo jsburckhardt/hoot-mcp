@@ -1,6 +1,6 @@
 [project]
 name = "hoot-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "Small, auditable MCP server for personal Microsoft accounts via Microsoft Graph. Read-only by default."
 readme = "README.md"
 license = "MIT"
