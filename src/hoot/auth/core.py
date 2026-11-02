@@ -354,7 +354,9 @@ def _newest_access_token(cache: msal.SerializableTokenCache, client_id: str) -> 
         "environment": account.get("environment"),
         "realm": account.get("realm"),
     }
-    entries = list(cache.search(msal.TokenCache.CredentialType.ACCESS_TOKEN, query=query))
+    # now=0: MSAL's search skips (and deletes) expired access tokens, but an expired
+    # entry's ``target`` is still the record of the consented scopes (#48).
+    entries = list(cache.search(msal.TokenCache.CredentialType.ACCESS_TOKEN, query=query, now=0))
 
     def key(entry: Any) -> tuple[int, int]:
         out = []
