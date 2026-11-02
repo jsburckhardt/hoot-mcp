@@ -10,7 +10,10 @@ from typing import Final
 
 REDACTED: Final = "[REDACTED]"
 
-_SECRET_KEYS: Final = r"access_token|refresh_token|id_token|client_secret|client_info|session_state"  # noqa: S105
+_SECRET_KEYS: Final = (
+    r"access_token|refresh_token|id_token|client_secret|client_info|session_state"  # noqa: S105
+    r"|code_verifier|token"  # Google: PKCE verifier, revoke form ``token=``
+)
 
 _PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     # Authorization header (any scheme): value up to end of line or closing quote.
@@ -29,6 +32,12 @@ _PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
         ),
         r"\1" + REDACTED,
     ),
+    # Google token shapes (ADR-20261102-google-oauth): access ``ya29.``, refresh
+    # ``1//``, desktop client secret ``GOCSPX-``, authorization code ``4/0``.
+    (re.compile(r"\bya29\.[A-Za-z0-9_\-.]+"), REDACTED),
+    (re.compile(r"(?<![A-Za-z0-9_/])1//[A-Za-z0-9_\-]+"), REDACTED),
+    (re.compile(r"\bGOCSPX-[A-Za-z0-9_\-]+"), REDACTED),
+    (re.compile(r"(?<![A-Za-z0-9_/])4/0[A-Za-z0-9_\-]+"), REDACTED),
     # Auth code only in query/form (?code= / &code=) or JSON ("code": "...") context.
     (re.compile(r"([?&]code=)[^&\s'\"#]+"), r"\1" + REDACTED),
     (re.compile(r"(\"code\"\s*:\s*\")[^\"]+"), r"\1" + REDACTED),

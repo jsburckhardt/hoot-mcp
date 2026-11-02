@@ -221,3 +221,120 @@ def test_mail_mark_scopes_replace_mail_read() -> None:
     # Calendar write stays inert alongside the mail flag.
     both = Config(allow_mail_mark=True, allow_calendar_write=True)
     assert "calendar.write" not in enabled_capabilities(both)
+
+
+# --- provider + Google (#42) ---------------------------------------------------------
+
+G_ID = "123456789012-abcdefghijklmnop0123456789abcdef.apps.googleusercontent.com"
+G_SECRET = "GOCSPX-FAKEsecretFAKEsecret0123"  # noqa: S105 - fake
+
+
+def test_provider_default_microsoft() -> None:
+    from hoot.config import PROVIDER_MICROSOFT
+
+    cfg = load_config({})
+    assert cfg.provider == PROVIDER_MICROSOFT == "microsoft"
+    assert cfg.google_client_id is None and cfg.google_client_secret is None
+
+
+@pytest.mark.parametrize("value", ["google", " Google ", "GOOGLE"])
+def test_provider_google(value: str) -> None:
+    assert load_config({"HOOT_PROVIDER": value}).provider == "google"
+
+
+@pytest.mark.parametrize("value", ["gmail", "outlook", "google;rm"])
+def test_provider_invalid_not_echoed(value: str) -> None:
+    with pytest.raises(ConfigError) as exc:
+        load_config({"HOOT_PROVIDER": value})
+    assert "HOOT_PROVIDER" in str(exc.value) and value not in str(exc.value)
+
+
+def test_provider_empty_is_default() -> None:
+    assert load_config({"HOOT_PROVIDER": "  "}).provider == "microsoft"
+
+
+def test_google_client_values() -> None:
+    cfg = load_config(
+        {
+            "HOOT_PROVIDER": "google",
+            "HOOT_GOOGLE_CLIENT_ID": f" {G_ID} ",
+            "HOOT_GOOGLE_CLIENT_SECRET": G_SECRET,
+        }
+    )
+    assert cfg.require_google() == (G_ID, G_SECRET)
+    assert cfg.client_id is None  # Microsoft config unchanged / not required
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "abc",
+        "123-abc.apps.googleusercontent.com.evil.example.com",
+        "123-ABC.apps.googleusercontent.com",
+        "123-a:b.apps.googleusercontent.com",
+        "123-a/b.apps.googleusercontent.com",
+        "x-abc.apps.googleusercontent.com",
+    ],
+)
+def test_google_client_id_invalid_not_echoed(value: str) -> None:
+    with pytest.raises(ConfigError) as exc:
+        load_config({"HOOT_GOOGLE_CLIENT_ID": value})
+    assert "HOOT_GOOGLE_CLIENT_ID" in str(exc.value) and value not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["short", "GOCSPX-has space", "GOCSPX-é" + "x" * 10, "x" * 129])
+def test_google_secret_invalid_not_echoed(value: str) -> None:
+    with pytest.raises(ConfigError) as exc:
+        load_config({"HOOT_GOOGLE_CLIENT_SECRET": value})
+    assert "HOOT_GOOGLE_CLIENT_SECRET" in str(exc.value) and value not in str(exc.value)
+
+
+def test_google_secret_never_in_repr() -> None:
+    cfg = load_config({"HOOT_GOOGLE_CLIENT_ID": G_ID, "HOOT_GOOGLE_CLIENT_SECRET": G_SECRET})
+    assert G_SECRET not in repr(cfg) and G_SECRET not in str(cfg)
+    assert G_ID in repr(cfg)
+
+
+def test_google_require_missing() -> None:
+    with pytest.raises(ConfigError, match="HOOT_GOOGLE_CLIENT_ID"):
+        Config(provider="google").require_google()
+    with pytest.raises(ConfigError, match="HOOT_GOOGLE_CLIENT_SECRET"):
+        Config(provider="google", google_client_id=G_ID).require_google()
+
+
+def test_google_scopes_read_only() -> None:
+    from hoot.config import CALENDAR_EVENTS_READONLY, GMAIL_READONLY
+
+    caps = enabled_capabilities(Config(provider="google"))
+    assert required_scopes(caps, "google") == {GMAIL_READONLY, CALENDAR_EVENTS_READONLY}
+    assert GMAIL_READONLY == "https://www.googleapis.com/auth/gmail.readonly"
+    assert CALENDAR_EVENTS_READONLY == "https://www.googleapis.com/auth/calendar.events.readonly"
+
+
+def test_google_scopes_mark_flag_uses_modify_instead_of_readonly() -> None:
+    from hoot.config import (
+        CALENDAR_EVENTS_READONLY,
+        GMAIL_MODIFY,
+        GMAIL_READONLY,
+        capability_scopes,
+    )
+
+    caps = enabled_capabilities(Config(provider="google", allow_mail_mark=True))
+    assert required_scopes(caps, "google") == {GMAIL_MODIFY, CALENDAR_EVENTS_READONLY}
+    # capability_scopes (over-scope check) keeps both, no offline_access on Google
+    assert capability_scopes(caps, "google") == {
+        GMAIL_MODIFY,
+        GMAIL_READONLY,
+        CALENDAR_EVENTS_READONLY,
+    }
+    assert GMAIL_MODIFY == "https://www.googleapis.com/auth/gmail.modify"
+
+
+def test_scopes_microsoft_default_unchanged() -> None:
+    caps = enabled_capabilities(Config())
+    assert required_scopes(caps) == required_scopes(caps, "microsoft")
+
+
+def test_scopes_unknown_provider() -> None:
+    with pytest.raises(ConfigError):
+        required_scopes([], "yahoo")

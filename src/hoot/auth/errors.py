@@ -19,6 +19,17 @@ MESSAGES: Final[dict[str, str]] = {
 }
 
 
+# Fixed extra sentences appended to a message (never user or token data).
+HINTS: Final[dict[str, str]] = {
+    "google_refresh": (
+        "Google refresh token expired or revoked "
+        "(apps in publishing status Testing expire after 7 days)."
+    ),
+}
+
+_PROVIDER_NAMES: Final[dict[str, str]] = {"microsoft": "Microsoft", "google": "Google"}
+
+
 class AuthError(Exception):
     """Authentication failure. ``code`` is one of :data:`MESSAGES`; never carries token data.
 
@@ -26,13 +37,30 @@ class AuthError(Exception):
     the message so a server bound to one account says which login to run.
     """
 
-    def __init__(self, code: str, account: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        account: str | None = None,
+        *,
+        provider: str = "microsoft",
+        hint: str | None = None,
+    ) -> None:
         if code not in MESSAGES:
             code = "auth_failed"
+        if provider not in _PROVIDER_NAMES:
+            provider = "microsoft"
+        if hint not in HINTS:
+            hint = None
         self.code = code
         self.account = account
-        message = MESSAGES[code]
+        self.provider = provider
+        self.hint = hint
+        message = MESSAGES[code].replace("Microsoft", _PROVIDER_NAMES[provider])
+        if provider != "microsoft":
+            message = message.replace("`hoot login`", f"`hoot login --provider {provider}`")
+        if hint is not None:
+            message = f"{message} {HINTS[hint]}"
         if account is not None:
-            message = message.replace("`hoot login`", f"`hoot login --account {account}`")
+            message = message.replace("`hoot login", f"`hoot login --account {account}", 1)
             message = f"[account {account}] {message}"
         super().__init__(message)
