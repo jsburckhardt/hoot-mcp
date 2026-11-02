@@ -23,6 +23,8 @@ from hoot.config import (
     CAP_MAIL_MARK,
     CAPABILITY_SCOPES,
     ENV_ALLOW_MAIL_MARK,
+    PROVIDER_GOOGLE,
+    PROVIDER_MICROSOFT,
     Config,
     ConfigError,
     capability_scopes,
@@ -53,16 +55,35 @@ class AuthStatus:
     warnings: tuple[str, ...]
 
 
+def _is_google(config: Config) -> bool:
+    if config.provider == PROVIDER_GOOGLE:
+        return True
+    if config.provider != PROVIDER_MICROSOFT:
+        raise ConfigError("unknown provider")
+    return False
+
+
 def request_scopes(config: Config) -> list[str]:
-    """Scopes passed to MSAL: enabled-capability scopes minus MSAL-reserved ones."""
+    """Scopes to request: MSAL (minus reserved ones) or Google (provider dispatch)."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.request_scopes(config)
     scopes = required_scopes(enabled_capabilities(config)) - RESERVED_SCOPES
     if not scopes:
         raise ConfigError("no capability with a Graph scope is enabled")
     return sorted(scopes)
 
 
-def mail_mark_granted(granted: frozenset[str]) -> bool:
-    """True if ``granted`` (normalised, any case) includes the ``mail.mark`` scope."""
+def mail_mark_granted(granted: frozenset[str], provider: str = PROVIDER_MICROSOFT) -> bool:
+    """True if ``granted`` includes the ``mail.mark`` scope of ``provider``.
+
+    Microsoft: ``Mail.ReadWrite`` (normalised, any case); Google: exactly ``gmail.modify``.
+    """
+    if provider == PROVIDER_GOOGLE:
+        from hoot.google import oauth
+
+        return oauth.mail_mark_granted(granted)
     wanted = CAPABILITY_SCOPES[CAP_MAIL_MARK].lower()
     return any(s.lower() == wanted for s in granted)
 
@@ -137,13 +158,45 @@ def _named[**P, T](fn: Callable[P, T]) -> Callable[P, T]:
             account = config.account if isinstance(config, Config) else None
             if account is None or exc.account is not None:
                 raise
-            raise AuthError(exc.code, account) from None
+            raise AuthError(exc.code, account, provider=exc.provider, hint=exc.hint) from None
 
     return wrapper
 
 
 @_named
-def login(config: Config, prompt: Callable[[str], None], expect: str | None = None) -> str | None:
+def login(
+    config: Config,
+    prompt: Callable[[str], None],
+    expect: str | None = None,
+    *,
+    read_paste: Callable[[], str] | None = None,
+    open_browser: bool = False,
+) -> str | None:
+    """Sign in ``config.account`` (provider dispatch); returns the signed-in address.
+
+    Google: loopback + PKCE (``hoot.google.oauth.login``); ``read_paste`` reads a
+    pasted redirect URL (no echo), ``open_browser`` opens the URL. Microsoft
+    ignores both.
+    """
+    if _is_google(config):
+        from hoot.google import oauth
+
+        def _no_paste() -> str:
+            raise EOFError
+
+        return asyncio.run(
+            oauth.login(
+                config,
+                prompt,
+                read_paste or _no_paste,
+                expect=expect,
+                open_browser=open_browser,
+            )
+        )
+    return _login_msal(config, prompt, expect)
+
+
+def _login_msal(config: Config, prompt: Callable[[str], None], expect: str | None) -> str | None:
     """Run the device code flow for ``config.account``. ``prompt`` gets only URI + code.
 
     Starts from an empty cache, so a new sign-in replaces the previous sign-in of
@@ -182,16 +235,42 @@ def login(config: Config, prompt: Callable[[str], None], expect: str | None = No
     return username
 
 
+@_named
+def logout_detail(config: Config) -> tuple[bool, bool | None]:
+    """``(removed, revoked)``: Microsoft never revokes (``None``, see CONSENT_URL);
+    Google revokes the grant best-effort after removing the entry (D2).
+    """
+    if _is_google(config):
+        from hoot.google import oauth
+
+        removed, revoked = asyncio.run(oauth.logout(config))
+        return removed, revoked
+    return store.delete(config.require_client_id(), config.account, config.keyring_timeout), None
+
+
 def logout(config: Config) -> bool:
     """Remove the keyring entry of ``config.account`` only (and its index row).
 
-    Does not revoke consent (see CONSENT_URL).
+    Microsoft does not revoke consent (see CONSENT_URL); Google revokes best-effort.
     """
-    return store.delete(config.require_client_id(), config.account, config.keyring_timeout)
+    return logout_detail(config)[0]
+
+
+def consent_url(config: Config) -> str:
+    """Where the user can review/revoke the app's access for ``config.provider``."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.PERMISSIONS_URL
+    return CONSENT_URL
 
 
 def known_accounts(config: Config) -> list[str]:
     """Named accounts recorded in the non-secret keyring index (sorted)."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.known_accounts(config)
     return store.list_accounts(config.require_client_id(), config.keyring_timeout)
 
 
@@ -201,11 +280,19 @@ def has_legacy_entry(config: Config) -> bool:
     Presence check only: the loaded cache is compared with None and dropped at
     once, never parsed, kept or returned.
     """
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.has_legacy_entry(config)
     return store.load(config.require_client_id(), None, config.keyring_timeout) is not None
 
 
 def index_unreadable(config: Config) -> bool:
     """True if the account index exists but is corrupt/empty (named entries may exist)."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.index_unreadable(config)
     return store.index_unreadable(config.require_client_id(), config.keyring_timeout)
 
 
@@ -247,6 +334,10 @@ def _lock() -> asyncio.Lock:
 
 async def get_access_token(config: Config) -> str:
     """Silent acquisition only (never interactive); serialised by one lock per loop."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return await oauth.get_access_token(config)
     async with _lock():
         return await asyncio.to_thread(_acquire_silent, config)
 
@@ -289,8 +380,12 @@ def granted_scopes(config: Config) -> frozenset[str]:
     """Scopes Microsoft granted, from the newest cached token-response ``scope``.
 
     MSAL stores the response ``scope`` as the AccessToken entry ``target``; tokens
-    themselves are opaque and never decoded.
+    themselves are opaque and never decoded. Google: the stored response ``scope``.
     """
+    if _is_google(config):
+        from hoot.google import oauth
+
+        return oauth.granted_scopes(config)
     cache = _load_cache(config)
     return _granted(_newest_access_token(cache, config.require_client_id()))
 
@@ -298,6 +393,11 @@ def granted_scopes(config: Config) -> frozenset[str]:
 @_named
 def status(config: Config) -> AuthStatus:
     """Account, granted scopes, token expiry and warnings; reads the cache only."""
+    if _is_google(config):
+        from hoot.google import oauth
+
+        st = oauth.status(config)
+        return AuthStatus(st.username, st.granted_scopes, st.expires_at, st.warnings)
     client_id = config.require_client_id()
     cache = _load_cache(config)
     accounts = list(cache.search(msal.TokenCache.CredentialType.ACCOUNT))

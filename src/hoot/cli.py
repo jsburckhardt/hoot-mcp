@@ -11,9 +11,11 @@ printed. Interactive output (device-code prompt, errors) goes to stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import getpass
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 
 from hoot import __version__, auth
@@ -21,10 +23,16 @@ from hoot.config import (
     ACCOUNT_RE,
     ACCOUNT_RULE,
     ENV_ACCOUNT,
+    ENV_ALLOW_MAIL_MARK,
+    ENV_PROVIDER,
+    PROVIDER_GOOGLE,
+    PROVIDER_MICROSOFT,
+    PROVIDERS,
     Config,
     ConfigError,
     load_config,
     validate_account,
+    validate_provider,
 )
 from hoot.logging import setup_logging
 
@@ -37,8 +45,55 @@ def _err(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+GOOGLE_MODIFY_WARNING = (
+    f"hoot: WARNING: {ENV_ALLOW_MAIL_MARK} is set, so Google is asked for gmail.modify. "
+    "That scope also allows composing, SENDING and trashing mail as you. hoot only ever "
+    "sends the exact mark read/unread request, but anyone holding this token could send "
+    "mail. Unset the flag for read-only access (gmail.readonly)."
+)
+PASTE_PROMPT = "Or paste the redirected URL here (input hidden), then Enter: "
+
+
+def _read_paste() -> str:
+    """Pasted redirect URL without echo (not in scrollback); prompt on stderr."""
+    return getpass.getpass(PASTE_PROMPT, stream=sys.stderr)
+
+
+@contextlib.contextmanager
+def _tty_restored() -> Iterator[None]:
+    """Restore the terminal mode afterwards: a pending ``getpass`` (paste fallback on a
+    daemon thread) may still have echo turned off when the loopback wins."""
+    try:
+        import termios
+
+        fd = sys.stdin.fileno()
+        saved = termios.tcgetattr(fd)
+    except Exception:  # not a tty / no termios: nothing to restore
+        yield
+        return
+    try:
+        yield
+    finally:
+        with contextlib.suppress(Exception):
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
 def _cmd_login(config: Config, args: argparse.Namespace) -> int:
-    username = auth.login(config, _err, expect=args.expect)
+    if config.provider == PROVIDER_GOOGLE:
+        if config.allow_mail_mark:
+            _err(GOOGLE_MODIFY_WARNING)
+        with _tty_restored():
+            username = auth.login(
+                config,
+                _err,
+                expect=args.expect,
+                read_paste=_read_paste,
+                open_browser=args.browser,
+            )
+    else:
+        if args.browser:
+            _err("hoot: warning: --browser applies to --provider google only; ignored.")
+        username = auth.login(config, _err, expect=args.expect)
     who = f" ({config.account})" if config.account else ""
     _err(f"Signed in as {username}{who}." if username else f"Signed in{who}.")
     return EXIT_OK
@@ -55,11 +110,21 @@ def _logout_label(config: Config) -> str | None:
 
 
 def _cmd_logout(config: Config, args: argparse.Namespace) -> int:
-    removed = auth.logout(config)
+    revoked: bool | None = None
+    if config.provider == PROVIDER_GOOGLE:
+        removed, revoked = auth.logout_detail(config)
+    else:
+        removed = auth.logout(config)
     label = _logout_label(config)
     who = f" (account {label})" if label else ""
     print(f"Signed out{who}: local token cache removed." if removed else f"Not signed in{who}.")
-    print(f"To revoke consent, visit {auth.CONSENT_URL}")
+    if removed and revoked is not None:
+        print(
+            "Google access revoked."
+            if revoked
+            else "Could not confirm revocation with Google (the local entry is removed anyway)."
+        )
+    print(f"To revoke consent, visit {auth.consent_url(config)}")
     return EXIT_OK
 
 
@@ -98,10 +163,16 @@ def _cmd_status(config: Config, args: argparse.Namespace) -> int:
         if auth.index_unreadable(config):
             print(INDEX_NOTE)
     st = auth.status(config)
-    login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
+    login_cmd = "hoot login"
+    if config.provider != PROVIDER_MICROSOFT:
+        login_cmd += f" --provider {config.provider}"
+    if config.account:
+        login_cmd += f" --account {config.account}"
     if st.username is None and not st.granted_scopes:
         print(f"Not signed in. Run `{login_cmd}`.")
     else:
+        if config.provider != PROVIDER_MICROSOFT:
+            print(f"Provider: {config.provider}")
         if config.account is not None:
             print(f"Account name: {config.account}")
         print(f"Account: {st.username or 'unknown'}")
@@ -124,6 +195,8 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
 # (status: lists all accounts once any named account exists). HOOT_ACCOUNT
 # only binds `serve`.
 ACCOUNT_COMMANDS = frozenset({"login", "logout", "status"})
+# Commands taking --provider (default: HOOT_PROVIDER, else microsoft).
+PROVIDER_COMMANDS = ACCOUNT_COMMANDS
 DEFAULT_LABEL = "(default)"
 INDEX_NOTE = (
     "Note: the account index is unreadable, so named accounts cannot be listed "
@@ -145,6 +218,20 @@ def _warn_hoot_account(command: str, account: str | None) -> None:
     _err(
         f"hoot: warning: {ENV_ACCOUNT}={env_name} is ignored by `hoot {command}` "
         f"(it binds only `hoot serve`); using {target}."
+    )
+
+
+def _warn_hoot_provider(command: str, provider: str | None) -> None:
+    """Stderr warning when --provider differs from HOOT_PROVIDER (which binds `serve`)."""
+    if provider is None:
+        return
+    raw = (os.environ.get(ENV_PROVIDER) or "").strip().lower() or PROVIDER_MICROSOFT
+    if raw == provider:
+        return
+    env_name = raw if raw in PROVIDERS else "(invalid name)"
+    _err(
+        f"hoot: warning: `hoot {command} --provider {provider}` differs from "
+        f"{ENV_PROVIDER}={env_name}, which `hoot serve` uses."
     )
 
 
@@ -184,13 +271,32 @@ def _parser() -> argparse.ArgumentParser:
                 metavar="NAME",
                 help=f"named account ({ACCOUNT_RULE}); default: the unnamed account",
             )
+        if name in PROVIDER_COMMANDS:
+            cmd.add_argument(
+                "--provider",
+                type=_provider_arg,
+                metavar="{" + ",".join(sorted(PROVIDERS)) + "}",
+                help=f"account provider; default: {ENV_PROVIDER}, else microsoft",
+            )
         if name == "login":
             cmd.add_argument(
                 "--expect",
                 metavar="ADDRESS",
                 help="refuse (store nothing) unless the signed-in address matches",
             )
+            cmd.add_argument(
+                "--browser",
+                action="store_true",
+                help="google: open the sign-in URL in the default browser (default: print only)",
+            )
     return parser
+
+
+def _provider_arg(value: str) -> str:
+    try:
+        return validate_provider(value)
+    except ConfigError:  # message never echoes the value
+        raise argparse.ArgumentTypeError(f"must be one of {', '.join(sorted(PROVIDERS))}") from None
 
 
 def _account_arg(value: str) -> str:
@@ -217,7 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in ACCOUNT_COMMANDS:  # HOOT_ACCOUNT binds only `serve`
             _warn_hoot_account(args.command, args.account)
+            _warn_hoot_provider(args.command, args.provider)
             config = replace(load_config(parse_account=False), account=args.account)
+            if args.provider is not None:
+                config = replace(config, provider=args.provider)
         else:
             config = load_config()
         return COMMANDS[args.command][1](config, args)

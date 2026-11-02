@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ENV_CLIENT_ID = "HOOT_CLIENT_ID"
@@ -19,6 +19,18 @@ ENV_KEYRING_TIMEOUT = "HOOT_KEYRING_TIMEOUT"
 ENV_ALLOW_CALENDAR_WRITE = "HOOT_ALLOW_CALENDAR_WRITE"
 ENV_ACCOUNT = "HOOT_ACCOUNT"
 ENV_ALLOW_MAIL_MARK = "HOOT_ALLOW_MAIL_MARK"
+ENV_PROVIDER = "HOOT_PROVIDER"
+ENV_GOOGLE_CLIENT_ID = "HOOT_GOOGLE_CLIENT_ID"
+ENV_GOOGLE_CLIENT_SECRET = "HOOT_GOOGLE_CLIENT_SECRET"  # noqa: S105 - variable name
+
+PROVIDER_MICROSOFT = "microsoft"
+PROVIDER_GOOGLE = "google"
+PROVIDERS = frozenset({PROVIDER_MICROSOFT, PROVIDER_GOOGLE})
+
+GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly"
+GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+CALENDAR_EVENTS_READONLY = "https://www.googleapis.com/auth/calendar.events.readonly"
+CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events"
 
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR"})
 DEFAULT_TIMEZONE = "UTC"
@@ -44,12 +56,27 @@ CAPABILITY_SCOPES: Mapping[str, str] = {
 SCOPE_IMPLIES: Mapping[str, str] = {"Mail.ReadWrite": "Mail.Read"}
 ALWAYS_SCOPES = frozenset({"offline_access"})
 
+# ADR-20261102-google-provider: same capabilities, Google scopes. ``calendar.write``
+# is never enabled (inert flag) but mapped so the table is total.
+GOOGLE_CAPABILITY_SCOPES: Mapping[str, str] = {
+    CAP_MAIL_READ: GMAIL_READONLY,
+    CAP_CALENDAR_READ: CALENDAR_EVENTS_READONLY,
+    CAP_CALENDAR_WRITE: CALENDAR_EVENTS,
+    CAP_MAIL_MARK: GMAIL_MODIFY,  # D5: gmail.modify can also send mail
+}
+GOOGLE_SCOPE_IMPLIES: Mapping[str, str] = {GMAIL_MODIFY: GMAIL_READONLY}
+GOOGLE_ALWAYS_SCOPES: frozenset[str] = frozenset()  # offline access is a URL parameter
+
 _GUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 # ADR-20261028-multi-account: lowercase, digits, '-'; no ':', '/', '.', spaces.
 ACCOUNT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 ACCOUNT_RULE = "1-40 characters of a-z, 0-9 and '-', starting with a letter or digit"
+# Google installed-app client ids: "<digits>-<alnum>.apps.googleusercontent.com".
+# No ':' or '/' can occur, so keyring names built from it cannot alias each other.
+_GOOGLE_CLIENT_ID_RE = re.compile(r"^[0-9]{1,30}-[a-z0-9]{1,64}\.apps\.googleusercontent\.com$")
+_GOOGLE_SECRET_RE = re.compile(r"^[A-Za-z0-9_\-]{8,128}$")
 _TIMEOUT_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 
 
@@ -66,11 +93,23 @@ class Config:
     allow_calendar_write: bool = False
     allow_mail_mark: bool = False
     account: str | None = None  # None = legacy/default keyring entry
+    provider: str = PROVIDER_MICROSOFT
+    google_client_id: str | None = None
+    # Not confidential for desktop apps (Google), but never shown (T14).
+    google_client_secret: str | None = field(default=None, repr=False)
 
     def require_client_id(self) -> str:
         if self.client_id is None:
             raise ConfigError(f"{ENV_CLIENT_ID} is not set")
         return self.client_id
+
+    def require_google(self) -> tuple[str, str]:
+        """``(client_id, client_secret)`` for provider google, else ``ConfigError``."""
+        if self.google_client_id is None:
+            raise ConfigError(f"{ENV_GOOGLE_CLIENT_ID} is not set")
+        if self.google_client_secret is None:
+            raise ConfigError(f"{ENV_GOOGLE_CLIENT_SECRET} is not set")
+        return self.google_client_id, self.google_client_secret
 
 
 def _get(env: Mapping[str, str], name: str) -> str | None:
@@ -86,6 +125,40 @@ def _parse_client_id(env: Mapping[str, str]) -> str | None:
     if value is not None and not _GUID_RE.match(value):
         raise ConfigError(f"{ENV_CLIENT_ID} must be a GUID")
     return None if value is None else value.lower()
+
+
+def validate_provider(value: str) -> str:
+    """Return the lowercased provider name, else ``ConfigError`` (no echo)."""
+    lowered = value.strip().lower()
+    if lowered not in PROVIDERS:
+        raise ConfigError(f"provider must be one of {', '.join(sorted(PROVIDERS))}")
+    return lowered
+
+
+def _parse_provider(env: Mapping[str, str]) -> str:
+    value = _get(env, ENV_PROVIDER)
+    if value is None:
+        return PROVIDER_MICROSOFT
+    try:
+        return validate_provider(value)
+    except ConfigError:
+        raise ConfigError(f"{ENV_PROVIDER} must be one of {', '.join(sorted(PROVIDERS))}") from None
+
+
+def _parse_google_client_id(env: Mapping[str, str]) -> str | None:
+    value = _get(env, ENV_GOOGLE_CLIENT_ID)
+    if value is not None and not _GOOGLE_CLIENT_ID_RE.fullmatch(value):
+        raise ConfigError(
+            f"{ENV_GOOGLE_CLIENT_ID} must look like <number>-<id>.apps.googleusercontent.com"
+        )
+    return value
+
+
+def _parse_google_client_secret(env: Mapping[str, str]) -> str | None:
+    value = _get(env, ENV_GOOGLE_CLIENT_SECRET)
+    if value is not None and not _GOOGLE_SECRET_RE.fullmatch(value):
+        raise ConfigError(f"{ENV_GOOGLE_CLIENT_SECRET} has an invalid format")
+    return value
 
 
 def _parse_timezone(env: Mapping[str, str]) -> str:
@@ -170,6 +243,9 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
         allow_mail_mark=_parse_flag(source, ENV_ALLOW_MAIL_MARK),
         account=_parse_account(source) if parse_account else None,
+        provider=_parse_provider(source),
+        google_client_id=_parse_google_client_id(source),
+        google_client_secret=_parse_google_client_secret(source),
     )
 
 
@@ -186,28 +262,40 @@ def enabled_capabilities(config: Config) -> frozenset[str]:
     return frozenset(caps)
 
 
-def capability_scopes(caps: Iterable[str]) -> frozenset[str]:
-    """Every Graph scope of ``caps`` plus ``offline_access`` (no implication pruning).
+def _provider_tables(
+    provider: str,
+) -> tuple[Mapping[str, str], Mapping[str, str], frozenset[str]]:
+    if provider == PROVIDER_MICROSOFT:
+        return CAPABILITY_SCOPES, SCOPE_IMPLIES, ALWAYS_SCOPES
+    if provider == PROVIDER_GOOGLE:
+        return GOOGLE_CAPABILITY_SCOPES, GOOGLE_SCOPE_IMPLIES, GOOGLE_ALWAYS_SCOPES
+    raise ConfigError("unknown provider")
 
-    This is the set a grant may contain without being over-scoped.
+
+def capability_scopes(caps: Iterable[str], provider: str = PROVIDER_MICROSOFT) -> frozenset[str]:
+    """Every scope of ``caps`` for ``provider`` (plus ``offline_access`` on Microsoft).
+
+    No implication pruning: this is the set a grant may contain without being over-scoped.
     """
-    scopes = set(ALWAYS_SCOPES)
+    table, _, always = _provider_tables(provider)
+    scopes = set(always)
     for cap in caps:
         try:
-            scopes.add(CAPABILITY_SCOPES[cap])
+            scopes.add(table[cap])
         except KeyError:
             raise ConfigError("unknown capability requested") from None
     return frozenset(scopes)
 
 
-def required_scopes(caps: Iterable[str]) -> frozenset[str]:
+def required_scopes(caps: Iterable[str], provider: str = PROVIDER_MICROSOFT) -> frozenset[str]:
     """Scopes to request for ``caps``: ``capability_scopes`` minus implied ones.
 
-    E.g. with ``mail.mark`` enabled, ``Mail.ReadWrite`` is requested instead of
-    ``Mail.Read`` (never both).
+    E.g. with ``mail.mark`` enabled, ``Mail.ReadWrite`` (Google: ``gmail.modify``)
+    is requested instead of ``Mail.Read`` (``gmail.readonly``), never both.
     """
-    scopes = set(capability_scopes(caps))
-    for broad, narrow in SCOPE_IMPLIES.items():
+    _, implies, _ = _provider_tables(provider)
+    scopes = set(capability_scopes(caps, provider))
+    for broad, narrow in implies.items():
         if broad in scopes:
             scopes.discard(narrow)
     return frozenset(scopes)
