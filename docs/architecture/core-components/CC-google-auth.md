@@ -1,0 +1,46 @@
+# CC-google-auth: Google OAuth (loopback + PKCE) and token refresh
+
+- **Status:** Proposed (code lands in the #42 implementation PR)
+- **Type:** component
+- **Owns paths:** `src/hoot/google/oauth.py`, `src/hoot/google/loopback.py`, `tests/google/auth/**`
+- **Related ADRs:** ADR-20261102-google-oauth, ADR-20261102-google-provider, ADR-20261026-auth-token-storage, ADR-20261028-multi-account
+
+## Purpose
+Sign in a Google account from the CLI with the installed-app flow, and give the server a silently refreshed
+access token. Storage itself stays in `hoot.auth.store` (CC-auth).
+
+## Touch triggers
+New work touches this component if it:
+- changes the authorization URL, PKCE/state handling, the loopback listener or the paste fallback
+- changes token exchange, refresh, revocation or what is stored for Google
+
+## Rules
+- MUST use authorization code + PKCE `S256` only, `state` from `secrets` (≥32 bytes), compared with `hmac.compare_digest`
+- MUST bind the listener to `127.0.0.1` port 0 only; GET `/` only; check `Host`; fixed response page; no request logging; close after the first valid result
+- MUST accept the pasted redirect URL only if scheme/host/port/path equal the `redirect_uri`, exactly one `state` and one `code`|`error`; read it with `getpass`; first valid result wins (single use); overall timeout 300 s → `login_failed`
+- MUST NOT call `accounts.google.com`, open a browser unless `--browser`, or start any flow from the server
+- MUST talk only to `oauth2.googleapis.com/{token,revoke}` and `gmail.googleapis.com/gmail/v1/users/me/profile` through its own guarded `httpx2` client
+- MUST NOT log, print or return codes, verifiers, tokens or the client secret; errors are fixed `AuthError` codes raised `from None`
+- MUST read granted scopes from token responses (stored `scope`), never decode tokens; no id_token use
+- MUST request exactly `request_scopes(config)` for provider google (`gmail.modify` replaces `gmail.readonly` with `HOOT_ALLOW_MAIL_MARK`)
+- MUST refresh under the per-loop `asyncio.Lock`, write back only if the entry still exists, replace a rotated refresh token
+- `--expect` mismatch MUST store nothing and revoke the new grant best-effort
+
+## Interfaces
+- `async login(config, prompt: Callable[[str], None], read_paste: Callable[[], str], *, expect: str | None = None, open_browser: bool = False, timeout: float = 300.0) -> str` — returns the profile address.
+- `async logout(config) -> tuple[bool, bool]` — (entry removed, revoked).
+- `async get_access_token(config) -> str`; `status(config) -> AuthStatus`; `granted_scopes(config) -> frozenset[str]`.
+- `build_auth_url(client_id, redirect_uri, scopes, state, challenge) -> str`; `pkce_pair() -> (verifier, challenge)`; `parse_redirect(url, redirect_uri, state) -> code` (pure, unit-tested).
+- `loopback.Listener` context manager: `.redirect_uri`, `await .wait(timeout) -> str` (raw path+query).
+- Error codes reused from CC-auth: `auth_required`, `auth_failed`, `login_failed`, `account_mismatch`, `keyring_unavailable`, `keyring_insecure`.
+
+## Expectations & invariants
+- No token bytes or client secret ever reach stdout/stderr/logs
+- A server bound to (google, client, account) never reads another entry
+
+## Testing
+`httpx2.MockTransport` for token/revoke/profile; real listener on 127.0.0.1 in tests (no external network);
+forged state, wrong port/host/path, duplicate params, replay, timeout, `error=` paths. `just test`.
+
+## Exceptions
+- Deviations require an ADR update approved by the owner.

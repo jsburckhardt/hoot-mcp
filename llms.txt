@@ -31,6 +31,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [ADR-20261027-risk-tiered-review](docs/architecture/adrs/ADR-20261027-risk-tiered-review.md): Risk-tiered review and merge
 - [ADR-20261028-multi-account](docs/architecture/adrs/ADR-20261028-multi-account.md): Named accounts (`--account`), one server instance per account via `HOOT_ACCOUNT`
 - [ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md): Opt-in `mark_read` (`HOOT_ALLOW_MAIL_MARK` + `Mail.ReadWrite`), the only write (one typed PATCH)
+- [ADR-20261102-google-provider](docs/architecture/adrs/ADR-20261102-google-provider.md): Proposed (#42): Google (Gmail + Calendar) as a second provider per server (`HOOT_PROVIDER`)
+- [ADR-20261102-google-oauth](docs/architecture/adrs/ADR-20261102-google-oauth.md): Proposed (#42): Google sign-in via loopback + PKCE on httpx2 (0 new deps), tokens in keyring
 - [ADR-20261026-supply-chain-pinning](docs/architecture/adrs/ADR-20261026-supply-chain-pinning.md): Pin everything and update deliberately
 - [ADR-20261026-untrusted-content](docs/architecture/adrs/ADR-20261026-untrusted-content.md): Treat mail and calendar content as untrusted data
 
@@ -43,6 +45,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [CC-dependencies](docs/architecture/core-components/CC-dependencies.md): Dependency management
 - [CC-dev-environment](docs/architecture/core-components/CC-dev-environment.md): Development environment
 - [CC-fixtures](docs/architecture/core-components/CC-fixtures.md): Fixture policy (synthetic, scrubbed), recorder script, fixture guard
+- [CC-google-auth](docs/architecture/core-components/CC-google-auth.md): Proposed (#42): Google OAuth (loopback + PKCE) and token refresh
+- [CC-google-client](docs/architecture/core-components/CC-google-client.md): Proposed (#42): Gmail + Google Calendar HTTP client
 - [CC-graph-client](docs/architecture/core-components/CC-graph-client.md): Microsoft Graph client
 - [CC-logging](docs/architecture/core-components/CC-logging.md): Logging and redaction
 - [CC-sanitiser](docs/architecture/core-components/CC-sanitiser.md): Untrusted content sanitiser

@@ -13,3 +13,5 @@
 | [CC-cli](CC-cli.md) | Command-line interface | `src/hoot/cli.py`, `tests/test_cli.py` |
 | [CC-logging](CC-logging.md) | Logging and redaction | `src/hoot/logging.py`, `tests/test_logging.py` |
 | [CC-fixtures](CC-fixtures.md) | Test fixture policy and recorder | `tests/fixtures/**`, `scripts/record_fixture.py`, `tests/test_record_fixture.py` |
+| [CC-google-auth](CC-google-auth.md) | Google OAuth (loopback + PKCE) and token refresh (proposed) | `src/hoot/google/oauth.py`, `src/hoot/google/loopback.py`, `tests/google/auth/**` |
+| [CC-google-client](CC-google-client.md) | Gmail + Google Calendar HTTP client (proposed) | `src/hoot/google/{__init__,client,validation}.py`, `tests/google/client/**` |

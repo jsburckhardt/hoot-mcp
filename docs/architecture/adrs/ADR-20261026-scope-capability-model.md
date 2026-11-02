@@ -52,6 +52,7 @@ Rules:
   is missing logs one WARNING naming `hoot login --account NAME`, and silent refresh requests only
   granted scopes so reads keep working. Write tools must declare MCP annotations (`readOnlyHint=false`).
   Rule 7 (calendar write inert) is unchanged.
+- 2026-11-02 (#42, proposed — ADR-20261102-google-provider): capabilities gain a per-provider scope column (Google: `gmail.readonly`, `calendar.events.readonly`, `gmail.modify` replacing `gmail.readonly` for `mail.mark`); rules 1–8 unchanged per provider. Takes effect when that ADR is Accepted.
 
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth
