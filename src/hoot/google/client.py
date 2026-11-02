@@ -1,0 +1,514 @@
+"""Async Gmail v1 + Google Calendar v3 HTTP client (CC-google-client).
+
+Only ``https://gmail.googleapis.com/gmail/v1/users/me/`` and
+``https://www.googleapis.com/calendar/v3/calendars/primary/events`` are ever contacted.
+Every request passes :func:`check_google_request` in the transport; the only non-GET
+request it lets through is the Gmail ``modify`` POST that adds/removes ``UNREAD``.
+Errors map to fixed :class:`GraphError` codes; bodies, URLs and tokens are never
+logged or raised.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import re
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any, Final, Literal
+
+import httpx2
+
+from hoot.google import validation as v
+from hoot.graph.client import WriteGuardError
+from hoot.graph.errors import ErrorCode, GraphError
+from hoot.graph.validation import validate_range
+
+GMAIL_HOST: Final = "gmail.googleapis.com"
+CALENDAR_HOST: Final = "www.googleapis.com"
+GMAIL_BASE_URL: Final = f"https://{GMAIL_HOST}/gmail/v1/users/me"
+EVENTS_URL: Final = f"https://{CALENDAR_HOST}/calendar/v3/calendars/primary/events"
+
+DEFAULT_TIMEOUT_S: Final = 10.0
+DEFAULT_DEADLINE_S: Final = 60.0
+MAX_RETRIES: Final = 3
+MAX_RETRY_AFTER_S: Final = 30.0
+MAX_MAIL_RESULTS: Final = 50
+MAX_EVENT_RESULTS: Final = 100
+MAX_EVENT_PAGES: Final = 10
+MAX_LABEL_IDS: Final = 10
+MAX_CONCURRENCY: Final = 4
+METADATA_HEADERS: Final = ("From", "Subject", "To", "Cc", "Date")
+_RATE_LIMIT_REASONS: Final = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
+_TIMEZONE_RE: Final = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
+
+# The only two bodies the write guard accepts (compact JSON, byte-exact).
+MARK_READ_BODY: Final = b'{"removeLabelIds":["UNREAD"]}'
+MARK_UNREAD_BODY: Final = b'{"addLabelIds":["UNREAD"]}'
+MODIFY_URL_RE: Final = re.compile(
+    r"https://gmail\.googleapis\.com/gmail/v1/users/me/messages/[0-9a-f]{8,32}/modify"
+)
+
+TokenProvider = Callable[[], Awaitable[str]]
+Sleep = Callable[[float], Awaitable[None]]
+
+_log = logging.getLogger(__name__)
+
+# Allowed GET routes: (host, path regex, allowed query keys).
+_Q_VALUE_RE: Final = re.compile(r"[A-Za-z0-9_\-:.+/]{1,512}")
+_GET_ROUTES: Final[tuple[tuple[str, re.Pattern[str], frozenset[str]], ...]] = (
+    (GMAIL_HOST, re.compile(r"/gmail/v1/users/me/profile"), frozenset()),
+    (GMAIL_HOST, re.compile(r"/gmail/v1/users/me/labels"), frozenset()),
+    (GMAIL_HOST, re.compile(r"/gmail/v1/users/me/labels/[A-Za-z0-9_]{1,64}"), frozenset()),
+    (
+        GMAIL_HOST,
+        re.compile(r"/gmail/v1/users/me/messages"),
+        frozenset({"labelIds", "q", "maxResults", "pageToken", "includeSpamTrash"}),
+    ),
+    (
+        GMAIL_HOST,
+        re.compile(r"/gmail/v1/users/me/messages/[0-9a-f]{8,32}"),
+        frozenset({"format", "metadataHeaders"}),
+    ),
+    (
+        CALENDAR_HOST,
+        re.compile(r"/calendar/v3/calendars/primary/events"),
+        frozenset(
+            {
+                "singleEvents",
+                "orderBy",
+                "timeMin",
+                "timeMax",
+                "timeZone",
+                "maxResults",
+                "pageToken",
+                "q",
+            }
+        ),
+    ),
+    (
+        CALENDAR_HOST,
+        re.compile(r"/calendar/v3/calendars/primary/events/[A-Za-z0-9_]{1,1024}"),
+        frozenset({"timeZone"}),
+    ),
+)
+
+
+def _check_get(url: httpx2.URL) -> None:
+    if url.scheme != "https" or url.port is not None or url.userinfo or url.fragment:
+        raise WriteGuardError
+    raw_path = url.raw_path.split(b"?", 1)[0]
+    if b"%" in raw_path:
+        raise WriteGuardError
+    for host, path_re, keys in _GET_ROUTES:
+        if url.host == host and path_re.fullmatch(url.path) is not None:
+            for key, value in url.params.multi_items():
+                if key not in keys:
+                    raise WriteGuardError
+                if key != "q" and _Q_VALUE_RE.fullmatch(value) is None:
+                    raise WriteGuardError
+            return
+    raise WriteGuardError
+
+
+def check_google_request(method: str, url: str, body: bytes) -> None:
+    """Production write guard: raise :class:`WriteGuardError` unless the request is allowed.
+
+    GET: only the fixed Gmail/Calendar routes with known query keys and no body.
+    The only other request: ``POST`` to ``MODIFY_URL_RE`` (no query/fragment) with body
+    byte-exactly ``MARK_READ_BODY`` or ``MARK_UNREAD_BODY``.
+    """
+    if method == "GET":
+        if body:
+            raise WriteGuardError
+        try:
+            parsed = httpx2.URL(url)
+        except (httpx2.InvalidURL, TypeError, ValueError):
+            raise WriteGuardError from None
+        _check_get(parsed)
+        return
+    if method != "POST" or MODIFY_URL_RE.fullmatch(url) is None:
+        raise WriteGuardError
+    if body not in (MARK_READ_BODY, MARK_UNREAD_BODY):
+        raise WriteGuardError
+
+
+class _GoogleWriteGuard(httpx2.AsyncBaseTransport):
+    """Wraps the real transport; every request passes :func:`check_google_request` first."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        self._inner = inner
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        body = await request.aread()
+        try:
+            check_google_request(request.method, str(request.url), body)
+        except WriteGuardError:
+            _log.warning("google write guard blocked a %s request", request.method[:10])
+            raise
+        return await self._inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def _retry_after(response: httpx2.Response) -> float | None:
+    """Seconds from ``Retry-After`` (clamped), or None when absent/unparseable."""
+    raw = response.headers.get("retry-after")
+    if raw is None:
+        return None
+    raw = raw.strip()
+    try:
+        delay = float(raw)
+    except ValueError:
+        try:
+            delay = (parsedate_to_datetime(raw) - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    if not math.isfinite(delay):
+        return None
+    return min(max(delay, 0.0), MAX_RETRY_AFTER_S)
+
+
+def _is_rate_limit_403(response: httpx2.Response) -> bool:
+    """True for a 403 whose (never logged) error reason is a rate limit."""
+    try:
+        data = response.json()
+        errors = data["error"]["errors"]
+        return any(isinstance(e, dict) and e.get("reason") in _RATE_LIMIT_REASONS for e in errors)
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
+def _status_code_error(status: int, rate_limited: bool) -> ErrorCode:
+    if status == 400:
+        return "invalid_input"
+    if status == 401:
+        return "auth_required"
+    if status == 403:
+        return "throttled" if rate_limited else "forbidden"
+    if status == 404:
+        return "not_found"
+    if status in (429, 503):
+        return "throttled"
+    return "graph_error"
+
+
+def _bounded_int(value: object, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise GraphError("invalid_input")
+    return value
+
+
+def _time_zone(value: object) -> str:
+    if not isinstance(value, str) or _TIMEZONE_RE.fullmatch(value) is None:
+        raise GraphError("invalid_input")
+    return value
+
+
+Params = list[tuple[str, str | int | float | bool | None]]
+
+
+class GoogleClient:
+    """Minimal async Gmail/Calendar client: typed GETs, one typed POST, bounded retries."""
+
+    def __init__(
+        self,
+        token_provider: TokenProvider,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        *,
+        sleep: Sleep = asyncio.sleep,
+        timeout: float = DEFAULT_TIMEOUT_S,
+        deadline: float = DEFAULT_DEADLINE_S,
+    ) -> None:
+        if not deadline > 0:
+            raise GraphError("invalid_input")
+        self._deadline = deadline
+        self._token_provider = token_provider
+        self._sleep = sleep
+        self._http = httpx2.AsyncClient(
+            transport=_GoogleWriteGuard(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
+            timeout=httpx2.Timeout(timeout),
+            follow_redirects=False,
+            trust_env=False,
+            headers={"Accept": "application/json"},
+        )
+
+    def __repr__(self) -> str:
+        return "GoogleClient()"
+
+    async def __aenter__(self) -> GoogleClient:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    # -- transport -----------------------------------------------------------------
+
+    async def _token(self) -> str:
+        try:
+            token = await self._token_provider()
+        except Exception:
+            _log.warning("token provider failed")
+            raise GraphError("auth_required") from None
+        if not isinstance(token, str) or not token:
+            raise GraphError("auth_required")
+        return token
+
+    async def _with_retries(
+        self, send: Callable[[str], Awaitable[httpx2.Response]]
+    ) -> httpx2.Response:
+        """Send; retry ≤3 times on 429/503/403-rate-limit only when ``Retry-After`` is given."""
+        attempt = 0
+        while True:
+            token = await self._token()  # per attempt: a refreshed token after waits
+            try:
+                response = await send(token)
+            except WriteGuardError:
+                raise
+            except httpx2.TimeoutException:
+                _log.warning("google request timed out")
+                raise GraphError("timeout") from None
+            except httpx2.HTTPError:
+                _log.warning("google request failed (transport error)")
+                raise GraphError("graph_error") from None
+
+            status = response.status_code
+            if 200 <= status < 300:
+                return response
+            rate_limited = status == 403 and _is_rate_limit_403(response)
+            delay = _retry_after(response)
+            if (
+                (status in (429, 503) or rate_limited)
+                and delay is not None
+                and attempt < MAX_RETRIES
+            ):
+                attempt += 1
+                _log.info("google throttled (status %d), retry %d in %.1fs", status, attempt, delay)
+                await response.aclose()
+                await self._sleep(delay)
+                continue
+            code = _status_code_error(status, rate_limited)
+            _log.warning("google error status=%d code=%s", status, code)
+            await response.aclose()
+            raise GraphError(code)
+
+    async def _get_json(self, url: str, params: Params | None = None) -> dict[str, Any]:
+        async def send(token: str) -> httpx2.Response:
+            return await self._http.get(
+                url,
+                params=httpx2.QueryParams(params or []),
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        response = await self._with_retries(send)
+        try:
+            data = response.json()
+        except ValueError:
+            raise GraphError("graph_error") from None
+        if not isinstance(data, dict):
+            raise GraphError("graph_error")
+        return data
+
+    async def _deadlined[T](self, coro: Awaitable[T]) -> T:
+        try:
+            async with asyncio.timeout(self._deadline):
+                return await coro
+        except TimeoutError:
+            _log.warning("google call exceeded deadline")
+            raise GraphError("timeout") from None
+
+    # -- Gmail ---------------------------------------------------------------------
+
+    async def list_labels(self) -> list[dict[str, Any]]:
+        data = await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/labels"))
+        labels = data.get("labels", [])
+        if not isinstance(labels, list):
+            raise GraphError("graph_error")
+        return [item for item in labels if isinstance(item, dict)]
+
+    async def get_label(self, label_id: str) -> dict[str, Any]:
+        lid = v.label_id(label_id)
+        return await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/labels/{lid}"))
+
+    async def get_profile(self) -> dict[str, Any]:
+        return await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/profile"))
+
+    async def list_message_ids(
+        self,
+        *,
+        label_ids: tuple[str, ...],
+        q: str | None,
+        max_results: int,
+        page_token: str | None,
+        include_spam_trash: bool,
+    ) -> tuple[list[str], str | None]:
+        """One page of message ids (≤50) and the next ``pageToken`` (validated) or None."""
+        if not isinstance(label_ids, tuple) or len(label_ids) > MAX_LABEL_IDS:
+            raise GraphError("invalid_input")
+        if not isinstance(include_spam_trash, bool):
+            raise GraphError("invalid_input")
+        params: Params = [("labelIds", v.label_id(lid)) for lid in label_ids]
+        if q is not None:
+            params.append(("q", v.gmail_query(q)))
+        params.append(("maxResults", str(_bounded_int(max_results, 1, MAX_MAIL_RESULTS))))
+        if page_token is not None:
+            params.append(("pageToken", v.page_token(page_token)))
+        params.append(("includeSpamTrash", "true" if include_spam_trash else "false"))
+
+        data = await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/messages", params))
+        messages = data.get("messages", [])
+        if not isinstance(messages, list):
+            raise GraphError("graph_error")
+        ids: list[str] = []
+        for item in messages[:MAX_MAIL_RESULTS]:
+            if not isinstance(item, dict):
+                raise GraphError("graph_error")
+            try:
+                ids.append(v.message_id(item.get("id")))
+            except GraphError:
+                raise GraphError("graph_error") from None
+        next_token = data.get("nextPageToken")
+        if next_token is None:
+            return ids, None
+        try:
+            return ids, v.page_token(next_token)
+        except GraphError:
+            raise GraphError("graph_error") from None
+
+    async def get_message(
+        self, message_id: str, *, fmt: Literal["metadata", "full"]
+    ) -> dict[str, Any]:
+        return await self._deadlined(self._get_message(message_id, fmt))
+
+    async def _get_message(self, message_id: str, fmt: str) -> dict[str, Any]:
+        mid = v.message_id(message_id)
+        if fmt == "metadata":
+            params: Params = [("format", "metadata")]
+            params.extend(("metadataHeaders", h) for h in METADATA_HEADERS)
+        elif fmt == "full":
+            params = [("format", "full")]
+        else:
+            raise GraphError("invalid_input")
+        return await self._get_json(f"{GMAIL_BASE_URL}/messages/{mid}", params)
+
+    async def get_messages_metadata(
+        self, ids: Sequence[str], concurrency: int = MAX_CONCURRENCY
+    ) -> list[dict[str, Any] | GraphError]:
+        """Metadata for each id (input order); per-id failures are returned, not raised."""
+        if isinstance(ids, str) or len(ids) > MAX_MAIL_RESULTS:
+            raise GraphError("invalid_input")
+        sem = asyncio.Semaphore(_bounded_int(concurrency, 1, MAX_CONCURRENCY))
+
+        async def one(mid: str) -> dict[str, Any] | GraphError:
+            try:
+                v.message_id(mid)
+            except GraphError as exc:
+                return exc
+            async with sem:
+                try:
+                    return await self._get_message(mid, "metadata")
+                except GraphError as exc:
+                    return exc
+
+        async def run() -> list[dict[str, Any] | GraphError]:
+            return list(await asyncio.gather(*(one(mid) for mid in ids)))
+
+        return await self._deadlined(run())
+
+    async def set_message_unread(self, message_id: str, unread: bool) -> None:
+        """POST ``messages/{id}/modify`` adding/removing ``UNREAD``. The only write.
+
+        The body is one of two constants; the response is discarded unread. Retried
+        only when Google sends ``Retry-After``. The transport guard re-checks it.
+        """
+        if not isinstance(unread, bool):
+            raise GraphError("invalid_input")
+        url = f"{GMAIL_BASE_URL}/messages/{v.message_id(message_id)}/modify"
+        if MODIFY_URL_RE.fullmatch(url) is None:  # pragma: no cover - message_id guarantees
+            raise GraphError("invalid_input")
+        body = MARK_UNREAD_BODY if unread else MARK_READ_BODY
+
+        async def send(token: str) -> httpx2.Response:
+            return await self._http.post(
+                url,
+                content=body,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+
+        async def run() -> None:
+            response = await self._with_retries(send)
+            await response.aclose()
+
+        await self._deadlined(run())
+
+    # -- Calendar ------------------------------------------------------------------
+
+    async def list_events(
+        self,
+        *,
+        time_min: datetime,
+        time_max: datetime,
+        time_zone: str,
+        q: str | None,
+        max_results: int,
+        max_pages: int,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Expanded events in ``[time_min, time_max)`` (≤366 days); ``truncated`` if a
+        ``nextPageToken`` is still pending after ``max_pages`` pages."""
+        validate_range(time_min, time_max)
+        base: Params = [
+            ("singleEvents", "true"),
+            ("orderBy", "startTime"),
+            ("timeMin", v.rfc3339(time_min)),
+            ("timeMax", v.rfc3339(time_max)),
+            ("timeZone", _time_zone(time_zone)),
+            ("maxResults", str(_bounded_int(max_results, 1, MAX_EVENT_RESULTS))),
+        ]
+        if q is not None:
+            base.append(("q", v.gmail_query(q)))
+        pages = _bounded_int(max_pages, 1, MAX_EVENT_PAGES)
+
+        async def run() -> tuple[list[dict[str, Any]], bool]:
+            items: list[dict[str, Any]] = []
+            token: str | None = None
+            for _ in range(pages):
+                params = list(base)
+                if token is not None:
+                    params.append(("pageToken", token))
+                data = await self._get_json(EVENTS_URL, params)
+                value = data.get("items", [])
+                if not isinstance(value, list):
+                    raise GraphError("graph_error")
+                items.extend(item for item in value if isinstance(item, dict))
+                nxt = data.get("nextPageToken")
+                if nxt is None:
+                    return items, False
+                try:
+                    token = v.page_token(nxt)
+                except GraphError:
+                    raise GraphError("graph_error") from None
+            return items, True
+
+        return await self._deadlined(run())
+
+    async def get_event(self, event_id: str, *, time_zone: str) -> dict[str, Any]:
+        eid = v.event_id(event_id)
+        params: Params = [("timeZone", _time_zone(time_zone))]
+        return await self._deadlined(self._get_json(f"{EVENTS_URL}/{eid}", params))
+
+
+__all__ = [
+    "CALENDAR_HOST",
+    "EVENTS_URL",
+    "GMAIL_BASE_URL",
+    "GMAIL_HOST",
+    "GoogleClient",
+    "WriteGuardError",
+    "check_google_request",
+]
