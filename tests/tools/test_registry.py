@@ -32,14 +32,14 @@ def test_table_shape() -> None:
     assert CAPABILITIES[CAP_CALENDAR_WRITE].flag == "HOOT_ALLOW_CALENDAR_WRITE"
     assert CAPABILITIES[CAP_MAIL_READ].kind is Kind.READ
     assert CAPABILITIES[CAP_MAIL_READ].flag is None
-    assert CAPABILITIES[CAP_MAIL_READ].factories  # mail tools (#8)
+    assert CAPABILITIES[CAP_MAIL_READ].factories_for("microsoft")  # mail tools (#8)
     # No write tools yet; calendar.read is wired to the calendar factory (#9).
-    assert not CAPABILITIES[CAP_CALENDAR_WRITE].factories
-    assert calendar_tools in CAPABILITIES[CAP_CALENDAR_READ].factories
+    assert not CAPABILITIES[CAP_CALENDAR_WRITE].factories_for("microsoft")
+    assert calendar_tools in CAPABILITIES[CAP_CALENDAR_READ].factories_for("microsoft")
     assert CAPABILITIES[CAP_MAIL_MARK].kind is Kind.WRITE
     assert CAPABILITIES[CAP_MAIL_MARK].flag == "HOOT_ALLOW_MAIL_MARK"
-    assert CAPABILITIES[CAP_MAIL_MARK].scopes == {"Mail.ReadWrite"}
-    assert CAPABILITIES[CAP_MAIL_MARK].factories
+    assert CAPABILITIES[CAP_MAIL_MARK].scopes_for("microsoft") == frozenset({"Mail.ReadWrite"})
+    assert CAPABILITIES[CAP_MAIL_MARK].factories_for("microsoft")
 
 
 def test_table_is_read_only() -> None:

@@ -333,7 +333,7 @@ SEARCH_DESCRIPTION: Final = (
 def calendar_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
     """Tool factory for ``calendar.read``. Raises ``TypeError`` unless given ``ToolDeps``."""
     tool_deps = require_deps(deps)
-    graph: GraphClient = tool_deps.graph
+    graph: GraphClient = tool_deps.require_graph()
     config: Config = tool_deps.config
 
     async def list_events(inp: ListEventsIn) -> EventsOut:

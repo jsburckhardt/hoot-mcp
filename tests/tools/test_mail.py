@@ -97,7 +97,7 @@ def assert_single_nonce(content: dict[str, Any]) -> None:
 def test_mail_capability_is_read_with_factory() -> None:
     cap = CAPABILITIES[CAP_MAIL_READ]
     assert cap.kind is Kind.READ and cap.flag is None
-    assert cap.scopes == frozenset({"Mail.Read"})
+    assert cap.scopes_for("microsoft") == frozenset({"Mail.Read"})
     deps, _ = deps_for(lambda r: httpx2.Response(500))
     specs = mail_tools(deps)
     assert {s.name for s in specs} == MAIL_TOOLS

@@ -133,4 +133,4 @@ def _make_tools(
 def mail_mark_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
     """Factory for ``mail.mark``. Raises ``TypeError`` unless given ``ToolDeps``."""
     tool_deps = require_deps(deps)
-    return _make_tools(tool_deps.graph, tool_deps.config.account)
+    return _make_tools(tool_deps.require_graph(), tool_deps.config.account)

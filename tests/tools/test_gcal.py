@@ -1,0 +1,190 @@
+"""Google Calendar read tools against the frozen GoogleClient interface."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from hoot.config import PROVIDER_GOOGLE, Config
+from hoot.tools.base import ToolSpec
+from hoot.tools.gcal import gcal_tools
+
+from .fakes import FakeGoogleClient, google_deps
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures" / "google" / "calendar"
+SYD = Config(provider=PROVIDER_GOOGLE, timezone="Australia/Sydney", account="gmail")
+RANGE = {"start": "2026-02-09T00:00:00", "end": "2026-02-16T00:00:00"}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def load(name: str) -> Any:
+    return json.loads((FIX / name).read_text(encoding="utf-8"))
+
+
+def tools(client: FakeGoogleClient, config: Config = SYD) -> dict[str, ToolSpec[Any, Any]]:
+    return {t.name: t for t in gcal_tools(google_deps(client, config))}
+
+
+async def call(client: FakeGoogleClient, name: str, **args: Any) -> Any:
+    spec = tools(client)[name]
+    return await spec.handler(spec.input_model.model_validate(args))
+
+
+def inner(value: str | None) -> str:
+    assert value is not None
+    return value.split(">>", 1)[1].rsplit("<</", 1)[0]
+
+
+@pytest.mark.anyio
+async def test_list_events_mapping_and_parameters() -> None:
+    client = FakeGoogleClient(events=load("events_page.json")["items"])
+    out = await call(client, "list_events", **RANGE, limit=10)
+    name, kwargs = client.calls[0]
+    assert name == "list_events"
+    tz = kwargs["time_min"].tzinfo
+    assert kwargs["time_min"] == datetime(2026, 2, 9, tzinfo=tz)
+    assert kwargs["time_max"] - kwargs["time_min"] == timedelta(days=7)
+    assert kwargs["time_min"].utcoffset() == timedelta(hours=11)  # naive -> HOOT_TIMEZONE
+    assert (kwargs["time_zone"], kwargs["q"], kwargs["max_pages"]) == ("Australia/Sydney", None, 5)
+    assert kwargs["max_results"] == 10
+    single, occurrence, allday = out.events
+    assert single.id == "fakeevent1" and single.type == "singleInstance"
+    assert single.start.date_time == "2026-02-10T21:00:00"  # 10:00Z in Sydney (AEDT)
+    assert single.start.time_zone == "Australia/Sydney"
+    assert single.show_as == "busy" and single.is_cancelled is False and single.is_all_day is False
+    assert single.series_master_id is None
+    assert occurrence.type == "occurrence" and occurrence.series_master_id == "fakeevent3"
+    assert occurrence.show_as == "free"
+    assert allday.is_all_day is True and allday.is_cancelled is True
+    assert allday.start.date_time == "2026-02-13T00:00:00"
+    f = out.content.fields
+    assert inner(f["0.subject"]) == "Subject 2"
+    assert inner(f["0.location"]) == "Location 1"
+    assert inner(f["0.body_preview"]) == "Lorem ipsum dolor sit amet 1."  # HTML stripped
+    assert inner(f["0.organizer_name"]) == "Person 1"
+    assert inner(f["0.organizer_email"]) == "user1@example.com"
+    assert out.truncated is False
+
+
+@pytest.mark.anyio
+async def test_list_events_truncation_and_bad_ids_dropped() -> None:
+    items = load("events_page.json")["items"]
+    bad = {**items[0], "id": "bad id/.."}
+    client = FakeGoogleClient(events=[bad, *items], events_truncated=False)
+    out = await call(client, "list_events", **RANGE, limit=2)
+    assert [e.id for e in out.events] == ["fakeevent1"]  # limit applied before dropping
+    assert out.truncated is True
+    client = FakeGoogleClient(events=items, events_truncated=True)
+    assert (await call(client, "list_events", **RANGE)).truncated is True
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "rng",
+    [
+        {"start": "2026-02-16T00:00:00", "end": "2026-02-09T00:00:00"},
+        {"start": "2026-01-01T00:00:00", "end": "2027-02-01T00:00:00"},
+        {"start": "2026-10-04T02:30:00", "end": "2026-10-05T00:00:00"},  # DST gap
+    ],
+)
+async def test_bad_ranges_rejected_before_any_call(rng: dict[str, str]) -> None:
+    client = FakeGoogleClient()
+    with pytest.raises(ToolError, match="Invalid input"):
+        await call(client, "list_events", **rng)
+    assert client.calls == []
+
+
+@pytest.mark.anyio
+async def test_search_events_server_side_query() -> None:
+    items = load("events_page.json")["items"]
+    client = FakeGoogleClient(events=items, events_truncated=True)
+    out = await call(client, "search_events", **RANGE, query="sync", limit=1)
+    kwargs = client.calls[0][1]
+    assert kwargs["q"] == "sync" and kwargs["max_results"] == 100 and kwargs["max_pages"] == 5
+    assert out.scanned == 3 and out.scan_capped is True
+    assert out.scanned_until == "2026-02-13T00:00:00"  # last scanned: all-day start
+    assert out.truncated is True and len(out.events) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad", ['a "quoted" term', "ctl\x00x"])
+async def test_search_events_bad_term(bad: str) -> None:
+    client = FakeGoogleClient()
+    with pytest.raises(ToolError, match="Invalid input"):
+        await call(client, "search_events", **RANGE, query=bad)
+    assert client.calls == []
+
+
+@pytest.mark.anyio
+async def test_get_event_detail_mapping() -> None:
+    client = FakeGoogleClient(events=[load("event_detail.json")])
+    out = await call(client, "get_event", id="fakeevent1")
+    assert client.calls[0] == (
+        "get_event",
+        {"event_id": "fakeevent1", "time_zone": "Australia/Sydney"},
+    )
+    assert out.id == "fakeevent1"
+    assert [(a.type, a.response) for a in out.attendees] == [
+        ("required", "accepted"),
+        ("optional", "tentative"),
+        ("required", "needsAction"),
+    ]
+    f = out.content.fields
+    assert inner(f["join_url"]) == "https://example.com/meet/1"
+    assert inner(f["body"]) == "Lorem ipsum dolor sit amet 1."
+    assert inner(f["attendees.1.name"]) == "Person 2"
+    assert inner(f["attendees.2.email"]) == "user3@example.com"
+
+
+@pytest.mark.anyio
+async def test_get_event_join_url_from_conference_entry_point() -> None:
+    event = load("event_detail.json")
+    del event["hangoutLink"]
+    event["conferenceData"]["entryPoints"].reverse()  # phone first, video second
+    out = await call(FakeGoogleClient(events=[event]), "get_event", id="fakeevent1")
+    assert inner(out.content.fields["join_url"]) == "https://example.com/meet/1"
+
+
+@pytest.mark.anyio
+async def test_get_event_injection_is_enveloped_and_html_stripped() -> None:
+    event = load("event_injection.json")
+    out = await call(FakeGoogleClient(events=[event]), "get_event", id=event["id"])
+    body = inner(out.content.fields["body"])
+    assert "<script>" not in body and "alert(1)" not in body
+    subject = out.content.fields["subject"]
+    assert subject.count("<</untrusted:") == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bad", ["bad-id", "../x", "a b", "a.b"])
+async def test_get_event_invalid_id_before_any_call(bad: str) -> None:
+    client = FakeGoogleClient()
+    with pytest.raises(ToolError, match="Invalid input"):
+        await call(client, "get_event", id=bad)
+    assert client.calls == []
+
+
+@pytest.mark.anyio
+async def test_not_found_and_auth_errors() -> None:
+    with pytest.raises(ToolError, match="not found"):
+        await call(FakeGoogleClient(), "get_event", id="fakeevent1")
+    client = FakeGoogleClient(errors={"list_events": "auth_required"})
+    with pytest.raises(ToolError, match="hoot login --account gmail"):
+        await call(client, "list_events", **RANGE)
+
+
+@pytest.mark.anyio
+async def test_aware_input_times_pass_through() -> None:
+    client = FakeGoogleClient()
+    start = datetime(2026, 2, 9, tzinfo=UTC)
+    await call(client, "list_events", start=start, end=start + timedelta(days=1))
+    assert client.calls[0][1]["time_min"] == start
