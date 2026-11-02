@@ -146,6 +146,25 @@ def test_logout_during_refresh_does_not_resurrect(
     assert mem_keyring.store == {}
 
 
+def test_newer_entry_written_during_refresh_is_kept(
+    google: FakeGoogle, mem_keyring: MemoryKeyring
+) -> None:
+    # Another process (re-login or a second server) stored a newer entry meanwhile.
+    mem_keyring.store[(SERVICE, KEY)] = entry(expires_in=0)
+    newer = entry(access="ya29.other", refresh="1//other", expires_in=7200)
+    google.on_refresh = lambda: mem_keyring.store.__setitem__((SERVICE, KEY), newer)
+    assert token() == NEW_ACCESS
+    assert mem_keyring.store[(SERVICE, KEY)] == newer
+
+
+def test_unchanged_entry_is_written_back_after_refresh(
+    google: FakeGoogle, mem_keyring: MemoryKeyring
+) -> None:
+    mem_keyring.store[(SERVICE, KEY)] = entry(expires_in=0)
+    assert token() == NEW_ACCESS
+    assert stored(mem_keyring)["access_token"] == NEW_ACCESS
+
+
 def test_concurrent_calls_refresh_once(google: FakeGoogle, mem_keyring: MemoryKeyring) -> None:
     mem_keyring.store[(SERVICE, KEY)] = entry(expires_in=0)
 

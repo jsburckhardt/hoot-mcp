@@ -265,7 +265,7 @@ ALLOWED_IMPORTS = {"importlib.metadata"}  # hoot/__init__.py: package version on
 HTTP_NAMES = {"httpx2", "_http", "GraphClient", "graph", "GoogleClient", "google"}
 #: Modules allowed to import/use the HTTP client (CC-graph-client, CC-google-client,
 #: CC-google-auth): the two guarded API clients and the OAuth token/revoke client.
-HTTP_MODULES = {"graph/client.py", "google/client.py", "google/oauth.py"}
+HTTP_MODULES = {"graph/client.py", "graph/limits.py", "google/client.py", "google/oauth.py"}
 
 
 def _modules(node: ast.AST) -> list[str]:

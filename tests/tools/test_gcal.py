@@ -188,3 +188,20 @@ async def test_aware_input_times_pass_through() -> None:
     start = datetime(2026, 2, 9, tzinfo=UTC)
     await call(client, "list_events", start=start, end=start + timedelta(days=1))
     assert client.calls[0][1]["time_min"] == start
+
+
+def test_raw_description_truncated_before_html_to_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.tools.gcal as gcal
+
+    seen: list[int] = []
+
+    def spy(text: str) -> str:
+        seen.append(len(text))
+        return "x"
+
+    monkeypatch.setattr(gcal, "html_to_text", spy)
+    huge = "<p>" + "a" * (gcal.MAX_RAW_DESCRIPTION * 3)
+    assert gcal._text(huge) == "x"
+    assert seen == [gcal.MAX_RAW_DESCRIPTION]
+    plain = "b" * (gcal.MAX_RAW_DESCRIPTION + 10)
+    assert gcal._text(plain) == "b" * gcal.MAX_RAW_DESCRIPTION

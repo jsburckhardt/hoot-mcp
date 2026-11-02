@@ -152,6 +152,12 @@ def test_actual_handler_stream_is_redacted() -> None:
         ("token=FAKErevoke123", "FAKErevoke123"),
         ('{"token": "FAKEjsontok"}', "FAKEjsontok"),
         ("http://127.0.0.1:5555/?state=s&code=4/0FAKE&scope=x", "4/0FAKE"),
+        ("pasted 4/1AFAKEcode-456 end", "1AFAKEcode-456"),  # not only 4/0
+        ("encoded 4%2F0AFAKEcode-789 end", "0AFAKEcode-789"),
+        ("encoded 4%2f0AFAKEcode-lower end", "0AFAKEcode-lower"),
+        ("redirect /?state=s&code=4%2F0AFAKEq&scope=x", "0AFAKEq"),
+        ("refresh 1%2F%2F0gFAKE-encoded end", "0gFAKE-encoded"),
+        ("refresh 1%2f%2f0gFAKE-lower end", "0gFAKE-lower"),
     ],
 )
 def test_redact_google(text: str, secret: str) -> None:
@@ -162,7 +168,13 @@ def test_redact_google(text: str, secret: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["pageToken=abc", "nextPageToken: xyz", "https://www.googleapis.com/auth/gmail.readonly"],
+    [
+        "pageToken=abc",
+        "nextPageToken: xyz",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "due 4/12 and 14/2026",
+        "ratio 1/2",
+    ],
 )
 def test_redact_google_leaves_plain(text: str) -> None:
     assert redact(text) == text

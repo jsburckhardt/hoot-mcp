@@ -47,6 +47,13 @@ New work touches this component if it:
   only when the response carries `Retry-After` (≤3 times, also for the modify POST). Other 5xx are not retried
   and map to `graph_error`; a throttle without `Retry-After` maps to `throttled` at once. Narrower than the
   original "429/5xx" wording: no blind retries of a write and no guessed back-off.
+- 2026-11-02 (#42 review round 1): response bodies are capped at 10 MiB by `CappedTransport`
+  (`hoot.graph.limits`, shared with `GraphClient`): a larger declared Content-Length is refused before
+  reading, otherwise the body stream stops once more than 10 MiB (on the wire) has arrived → `graph_error`.
+  `get_labels(ids)` fetches label details under ONE overall
+  deadline and returns per-label errors; `list_folders` skips `not_found` (label deleted meanwhile) and
+  raises any other error. Calendar descriptions are truncated (8 × `BODY_LIMIT` chars) before
+  `html_to_text`.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

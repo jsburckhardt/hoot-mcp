@@ -426,7 +426,11 @@ def test_invalid_provider_flag_is_usage_error(
     ("result", "expected"),
     [
         ((True, True), "Google access revoked."),
-        ((True, False), "Could not confirm revocation"),
+        (
+            (True, False),
+            "Could not confirm revocation with Google (the local entry is removed "
+            "anyway); revoke hoot's access at https://myaccount.google.com/permissions",
+        ),
     ],
 )
 def test_logout_google_reports_revocation(
@@ -502,3 +506,45 @@ def test_google_secret_invalid_not_echoed(
     assert main(["status"]) == 1
     err = capsys.readouterr().err
     assert "HOOT_GOOGLE_CLIENT_SECRET" in err and "bad secret value" not in err
+
+
+def test_tty_restored_uses_dev_tty(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import pty
+    import termios
+
+    import hoot.cli as cli
+
+    master, slave = pty.openpty()
+    opened: list[str] = []
+    real_open = os.open
+
+    def fake_open(path: str, flags: int, *a: object) -> int:
+        if path == "/dev/tty":
+            opened.append(path)
+            return os.dup(slave)
+        return real_open(path, flags, *a)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", fake_open)
+    try:
+        before = termios.tcgetattr(slave)
+        with cli._tty_restored():
+            mode = termios.tcgetattr(slave)
+            mode[3] &= ~termios.ECHO  # what a pending getpass leaves behind
+            termios.tcsetattr(slave, termios.TCSANOW, mode)
+        assert opened == ["/dev/tty"]
+        assert termios.tcgetattr(slave)[3] == before[3]
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_tty_restored_without_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.cli as cli
+
+    def no_tty(path: str, flags: int, *a: object) -> int:
+        raise OSError("no controlling terminal")
+
+    monkeypatch.setattr("os.open", no_tty)
+    with cli._tty_restored():  # falls back to stdin (not a tty under pytest): no error
+        pass

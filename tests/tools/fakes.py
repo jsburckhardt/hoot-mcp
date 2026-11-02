@@ -165,6 +165,20 @@ class FakeGoogleClient(GoogleClient):
         self._hit("get_label", label_id, label_id=label_id)
         return dict(self.label_details.get(label_id, {"id": label_id}))
 
+    async def get_labels(
+        self, label_ids: Sequence[str], concurrency: int = 4
+    ) -> list[dict[str, Any] | GraphError]:
+        self._hit("get_labels", label_ids=list(label_ids), concurrency=concurrency)
+        out: list[dict[str, Any] | GraphError] = []
+        for lid in label_ids:
+            self.calls.append(("get_label", {"label_id": lid}))
+            code = self.errors.get(f"get_label:{lid}")
+            if code is not None:
+                out.append(GraphError(code))
+            else:
+                out.append(dict(self.label_details.get(lid, {"id": lid})))
+        return out
+
     async def get_profile(self) -> dict[str, Any]:
         self._hit("get_profile")
         return {"emailAddress": "user1@example.com"}

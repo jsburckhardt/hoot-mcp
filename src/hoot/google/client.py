@@ -24,6 +24,7 @@ import httpx2
 from hoot.google import validation as v
 from hoot.graph.client import WriteGuardError
 from hoot.graph.errors import ErrorCode, GraphError
+from hoot.graph.limits import CappedTransport, ResponseTooLarge
 from hoot.graph.validation import validate_range
 
 GMAIL_HOST: Final = "gmail.googleapis.com"
@@ -229,7 +230,9 @@ class GoogleClient:
         self._token_provider = token_provider
         self._sleep = sleep
         self._http = httpx2.AsyncClient(
-            transport=_GoogleWriteGuard(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
+            transport=_GoogleWriteGuard(
+                CappedTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False))
+            ),
             timeout=httpx2.Timeout(timeout),
             follow_redirects=False,
             trust_env=False,
@@ -271,6 +274,9 @@ class GoogleClient:
                 response = await send(token)
             except WriteGuardError:
                 raise
+            except ResponseTooLarge:
+                _log.warning("google response exceeded the size cap; discarded")
+                raise GraphError("graph_error") from None
             except httpx2.TimeoutException:
                 _log.warning("google request timed out")
                 raise GraphError("timeout") from None
@@ -335,6 +341,31 @@ class GoogleClient:
     async def get_label(self, label_id: str) -> dict[str, Any]:
         lid = v.label_id(label_id)
         return await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/labels/{lid}"))
+
+    async def get_labels(
+        self, label_ids: Sequence[str], concurrency: int = MAX_CONCURRENCY
+    ) -> list[dict[str, Any] | GraphError]:
+        """Label details (input order) under ONE overall deadline; per-label failures
+        are returned, not raised (a label deleted meanwhile is ``not_found``)."""
+        if isinstance(label_ids, str):
+            raise GraphError("invalid_input")
+        sem = asyncio.Semaphore(_bounded_int(concurrency, 1, MAX_CONCURRENCY))
+
+        async def one(label_id: str) -> dict[str, Any] | GraphError:
+            try:
+                lid = v.label_id(label_id)
+            except GraphError as exc:
+                return exc
+            async with sem:
+                try:
+                    return await self._get_json(f"{GMAIL_BASE_URL}/labels/{lid}")
+                except GraphError as exc:
+                    return exc
+
+        async def run() -> list[dict[str, Any] | GraphError]:
+            return list(await asyncio.gather(*(one(lid) for lid in label_ids)))
+
+        return await self._deadlined(run())
 
     async def get_profile(self) -> dict[str, Any]:
         return await self._deadlined(self._get_json(f"{GMAIL_BASE_URL}/profile"))

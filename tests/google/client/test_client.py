@@ -558,3 +558,48 @@ def test_deadline() -> None:
 
 def test_repr_has_no_secrets() -> None:
     assert repr(Recorder().client()) == "GoogleClient()"
+
+
+async def _chunks(total: int, size: int = 1024 * 1024) -> Any:
+    sent = 0
+    while sent < total:
+        yield b" " * min(size, total - sent)
+        sent += size
+
+
+def test_response_size_capped() -> None:
+    from hoot.graph.limits import MAX_RESPONSE_BYTES
+
+    big = MAX_RESPONSE_BYTES + 1
+    rec = Recorder(
+        httpx2.Response(200, content=b" " * big),  # declared Content-Length over the cap
+        httpx2.Response(200, content=_chunks(big)),  # streamed, no Content-Length
+        httpx2.Response(200, content=b'{"emailAddress": "user1@example.com"}'),
+    )
+
+    async def go() -> dict[str, Any]:
+        async with rec.client() as c:
+            return await c.get_profile()
+
+    for _ in range(2):
+        with pytest.raises(GraphError) as e:
+            run(go())
+        assert e.value.code == "graph_error"
+    assert run(go()) == {"emailAddress": "user1@example.com"}
+
+
+def test_get_labels_one_deadline_and_per_label_errors() -> None:
+    rec = Recorder(
+        httpx2.Response(200, json={"id": "Label_1"}),
+        httpx2.Response(404, json={"error": {"code": 404}}),
+    )
+
+    async def go() -> list[Any]:
+        async with rec.client() as c:
+            return await c.get_labels(["Label_1", "Label_2", "bad id/.."], concurrency=1)
+
+    out = run(go())
+    assert out[0] == {"id": "Label_1"}
+    assert isinstance(out[1], GraphError) and out[1].code == "not_found"
+    assert isinstance(out[2], GraphError) and out[2].code == "invalid_input"
+    assert len(rec.requests) == 2

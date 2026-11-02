@@ -85,9 +85,18 @@ def _time(value: object, tz: str) -> EventTime:
     return EventTime(date_time=parsed.isoformat(), time_zone=tz)
 
 
+MAX_RAW_DESCRIPTION: Final = 8 * BODY_LIMIT  # bound html_to_text work on huge descriptions
+
+
 def _text(value: object) -> str | None:
-    """Description: HTML (Google allows it) -> plain text; stays untrusted."""
+    """Description: HTML (Google allows it) -> plain text; stays untrusted.
+
+    The raw value is truncated to :data:`MAX_RAW_DESCRIPTION` characters first so
+    a huge description cannot make the HTML parser do unbounded work.
+    """
     text = _str(value)
+    if text is not None:
+        text = text[:MAX_RAW_DESCRIPTION]
     if text is not None and _HTML_RE.search(text):
         return html_to_text(text)
     return text

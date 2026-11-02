@@ -16,6 +16,10 @@ MESSAGES: Final[dict[str, str]] = {
     "account_mismatch": (
         "The signed-in Microsoft account is not the one given with --expect; nothing was stored."
     ),
+    "scope_mismatch": (
+        "Microsoft did not grant exactly the requested permissions; the grant was revoked and "
+        "nothing was stored. Run `hoot login` again and allow every requested permission."
+    ),
 }
 
 
@@ -44,7 +48,9 @@ class AuthError(Exception):
         *,
         provider: str = "microsoft",
         hint: str | None = None,
+        detail: str | None = None,
     ) -> None:
+        """``detail`` must be built by hoot from validated values only (e.g. scope names)."""
         if code not in MESSAGES:
             code = "auth_failed"
         if provider not in _PROVIDER_NAMES:
@@ -60,6 +66,8 @@ class AuthError(Exception):
             message = message.replace("`hoot login`", f"`hoot login --provider {provider}`")
         if hint is not None:
             message = f"{message} {HINTS[hint]}"
+        if detail:
+            message = f"{message} {detail}"
         if account is not None:
             message = message.replace("`hoot login", f"`hoot login --account {account}", 1)
             message = f"[account {account}] {message}"

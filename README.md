@@ -263,14 +263,22 @@ hoot prints a sign-in URL and waits (5 minutes) on a random port of `127.0.0.1`.
   Alternatively forward the port first: `ssh -L PORT:127.0.0.1:PORT you@server` using the port in the
   printed URL, then open the URL on your laptop.
 
-`--expect` refuses (stores nothing and revokes the new grant) if you approved with a different Google account.
+`--expect` is also sent to Google as `login_hint` (pre-selects that account in the chooser); after sign-in
+the Gmail profile address must match it exactly (case-insensitive, surrounding spaces ignored) or hoot
+refuses: it stores nothing and revokes the new grant.
+
+Google's consent screen lets you untick individual permissions. hoot needs every scope it asked for: if one
+is missing (or more was granted than requested) the grant is revoked, nothing is stored, and the error
+names the missing scopes — run `hoot login` again and leave every box ticked.
 
 ```sh
 hoot status --provider google --account gmail   # address, granted scopes, token expiry, warnings
-hoot logout --provider google --account gmail   # deletes the local tokens AND revokes the grant at Google
+hoot logout --provider google --account gmail   # revokes the grant at Google, then deletes the local tokens
 ```
 
-You can also review or remove access at <https://myaccount.google.com/permissions>.
+If revocation cannot be confirmed (offline, Google error), the local tokens are deleted anyway and hoot
+prints the permissions page to remove access by hand. You can always review or remove access at
+<https://myaccount.google.com/permissions>.
 
 ### 3. Configure the MCP client
 
@@ -293,6 +301,14 @@ mcp_servers:
       prompts: false
       resources: false
 ```
+
+Hermes takes `env` values literally (no `${VAR}` expansion is assumed here), so the client secret sits in
+`config.yaml`: keep that file private (`chmod 600 ~/.hermes/config.yaml`) and out of dotfile repos. Google
+treats a Desktop-app secret as not truly confidential, but anyone holding it plus a refresh token can use
+your grant. Clients that do expand variables (like Copilot CLI below) should use `${HOOT_GOOGLE_CLIENT_SECRET}`.
+
+With `HOOT_ALLOW_MAIL_MARK=true` and `gmail.modify` granted, `hoot serve` logs (stderr) the same
+send-capability warning as `hoot login` each time it registers `mark_read`.
 
 **GitHub Copilot CLI** (`~/.copilot/mcp-config.json`):
 
@@ -344,7 +360,9 @@ HOOT_ALLOW_MAIL_MARK=true hoot login --provider google --account gmail
 - **`has_attachments` is `null`** in `list_messages`/`search_messages` (Gmail metadata does not include it);
   `get_message` fills it.
 - **Search uses Gmail syntax**: `search_messages` passes the query to Gmail, so operators like
-  `from:alice is:unread` work. `search_events` uses Google Calendar's server-side search (summary,
+  `from:alice is:unread` work. Spam and Trash are excluded by default, but query operators such as
+  `in:spam`, `in:trash` or `in:anywhere` **do** reach them (read-only, like any other result).
+  `search_events` uses Google Calendar's server-side search (summary,
   description, location, attendees), which matches more fields than the Outlook version.
 - **Calendar:** primary calendar only.
 - **`hoot logout` revokes** the grant at Google (Microsoft only deletes local tokens).

@@ -300,11 +300,92 @@ def test_bad_paste_fails_and_stores_nothing(
 
 def test_state_mismatch_on_loopback(google: FakeGoogle, mem_keyring: MemoryKeyring) -> None:
     prompt = PromptCapture()
-    _visit(prompt, state="forged-state")
+    _visit(prompt, state="forged-state")  # 404, listener keeps waiting until the timeout
     with pytest.raises(AuthError) as exc:
-        _login(gconfig(), prompt)
+        _login(gconfig(), prompt, timeout=1.0)
     assert exc.value.code == "login_failed"
     assert google.requests == [] and mem_keyring.store == {}
+
+
+def test_forged_state_then_real_redirect_wins(
+    google: FakeGoogle, mem_keyring: MemoryKeyring
+) -> None:
+    prompt = PromptCapture()
+
+    def run() -> None:
+        assert prompt.ready.wait(10)
+        assert " 404" in http_get(prompt.port, "/?state=forged&code=evil")
+        http_get(prompt.port, f"/?state={prompt.params['state']}&code={AUTH_CODE}")
+
+    threading.Thread(target=run, daemon=True).start()
+    assert _login(gconfig(), prompt) == EMAIL
+    (form,) = google.forms(oauth.TOKEN_URL)
+    assert form["code"] == AUTH_CODE
+
+
+def test_expect_sets_login_hint(google: FakeGoogle, mem_keyring: MemoryKeyring) -> None:
+    prompt = PromptCapture()
+    _visit(prompt)
+    _login(gconfig(), prompt, expect=f" {EMAIL} ")
+    assert prompt.params["login_hint"] == EMAIL
+
+
+def test_no_login_hint_without_expect(google: FakeGoogle, mem_keyring: MemoryKeyring) -> None:
+    prompt = PromptCapture()
+    _visit(prompt)
+    _login(gconfig(), prompt)
+    assert "login_hint" not in prompt.params
+
+
+@pytest.mark.parametrize(
+    ("granted", "needle"),
+    [
+        (GMAIL_READONLY, f"Missing: {CALENDAR_EVENTS_READONLY}."),  # granular box unticked
+        (CALENDAR_EVENTS_READONLY, f"Missing: {GMAIL_READONLY}."),
+        (
+            f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} {GMAIL_MODIFY}",
+            f"Not requested: {GMAIL_MODIFY}.",
+        ),
+        (
+            f"{GMAIL_READONLY} {CALENDAR_EVENTS_READONLY} <script>",
+            "Not requested: 1 unrecognised scope(s).",
+        ),
+    ],
+)
+def test_granted_scope_mismatch_revokes_and_stores_nothing(
+    google: FakeGoogle, mem_keyring: MemoryKeyring, granted: str, needle: str
+) -> None:
+    google.token_body["scope"] = granted
+    prompt = PromptCapture()
+    _visit(prompt)
+    with pytest.raises(AuthError) as exc:
+        _login(gconfig(), prompt)
+    assert exc.value.code == "scope_mismatch"
+    message = str(exc.value)
+    assert needle in message and "Google" in message and "<script>" not in message
+    assert google.forms(oauth.REVOKE_URL) == [{"token": REFRESH}]
+    assert oauth.PROFILE_URL not in [u for _, u, _ in google.requests]
+    assert mem_keyring.store == {}
+
+
+def test_scope_mismatch_helper() -> None:
+    req = [CALENDAR_EVENTS_READONLY, GMAIL_READONLY]
+    assert oauth.scope_mismatch(req, frozenset(req)) is None
+    assert oauth.scope_mismatch(req, frozenset()) == (
+        f"Missing: {CALENDAR_EVENTS_READONLY}, {GMAIL_READONLY}."
+    )
+
+
+def test_gmail_scope_invariant(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Mail is always enabled for Google, so a Gmail scope (needed for the profile
+    # address and --expect) is always requested; a calendar-only set is refused.
+    from hoot.config import CAP_CALENDAR_READ, CAP_MAIL_READ, ConfigError, enabled_capabilities
+
+    assert CAP_MAIL_READ in enabled_capabilities(gconfig())
+    assert CAP_MAIL_READ in enabled_capabilities(gconfig(allow_mail_mark=True))
+    monkeypatch.setattr(oauth, "enabled_capabilities", lambda c: frozenset({CAP_CALENDAR_READ}))
+    with pytest.raises(ConfigError, match="Gmail scope"):
+        oauth.request_scopes(gconfig())
 
 
 def test_wrong_host_does_not_count_then_real_redirect_wins(
@@ -480,6 +561,21 @@ def test_logout_deletes_and_revokes(google: FakeGoogle, mem_keyring: MemoryKeyri
     assert asyncio.run(oauth.logout(gconfig())) == (True, True)
     assert mem_keyring.store == {}
     assert google.forms(oauth.REVOKE_URL) == [{"token": REFRESH}]
+
+
+def test_logout_revokes_before_deleting(google: FakeGoogle, mem_keyring: MemoryKeyring) -> None:
+    mem_keyring.store[(SERVICE, KEY)] = entry()
+    seen: list[bool] = []
+    original = google.handler
+
+    def spy(request: httpx2.Request) -> httpx2.Response:
+        seen.append((SERVICE, KEY) in mem_keyring.store)
+        return original(request)
+
+    google.handler = spy  # type: ignore[method-assign]
+    assert asyncio.run(oauth.logout(gconfig())) == (True, True)
+    assert seen == [True]  # the entry still existed while revoking
+    assert mem_keyring.store == {}
 
 
 def test_logout_revoke_failure_still_removes(

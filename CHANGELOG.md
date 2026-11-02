@@ -25,8 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Google transport write guard: only GETs to the Gmail `users/me` and primary-calendar events prefixes, and
   `POST …/messages/{hex id}/modify` with exactly `{"removeLabelIds":["UNREAD"]}` / `{"addLabelIds":["UNREAD"]}`.
-- `gmail.modify` can send mail; `hoot login` warns when `HOOT_ALLOW_MAIL_MARK` is set for Google.
+- `gmail.modify` can send mail; `hoot login` warns when `HOOT_ALLOW_MAIL_MARK` is set for Google, and
+  `hoot serve` logs the same warning when `mark_read` is registered.
+- Google login: the loopback listener only accepts a redirect with exactly one matching `state` (anything
+  else gets 404 and does not end the login); the granted scopes must equal the requested ones (an unticked
+  granular-consent box revokes the grant and stores nothing, naming the missing scopes); `--expect` is sent
+  as `login_hint`; `logout` revokes before deleting the keyring entry.
+- Response bodies (Graph and Google) are streamed and capped at 10 MiB (`graph_error` beyond); Google
+  refresh tokens and authorization codes are also redacted in their URL-encoded forms.
 - No new dependencies (Google over `httpx2`).
+
+## [0.3.0] - 2026-10-29
 
 ### Security
 - `mark_read` hardening (#40 review): a write guard in the Graph client transport rejects every non-GET request
@@ -37,8 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Published MCP input schemas now carry the models' constraints and descriptions (e.g. `mark_read.ids`
   `minItems: 1`, `maxItems: 50`, `uniqueItems: true`); previously only the bare type was published.
-
-## [0.3.0] - 2026-10-29
 
 ### Added
 - Opt-in `mark_read(ids, read=true)` tool: marks 1–50 messages read/unread, per-id `ok`/`not_found`/`error`,

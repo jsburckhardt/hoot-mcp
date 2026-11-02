@@ -91,6 +91,23 @@ async def test_list_folders_caps_at_100_and_drops_bad_ids() -> None:
     assert all(f.id.startswith("Label_") for f in out.folders)
 
 
+@pytest.mark.anyio
+async def test_list_folders_skips_label_deleted_meanwhile() -> None:
+    labels = [{"id": f"Label_{n}", "name": f"Name {n}", "type": "user"} for n in range(3)]
+    client = FakeGoogleClient(labels=labels, errors={"get_label:Label_1": "not_found"})
+    out = await call(client, "list_folders")
+    assert [f.id for f in out.folders] == ["Label_0", "Label_2"]
+    assert inner(fields(out)["1.display_name"]) == "Name 2"
+
+
+@pytest.mark.anyio
+async def test_list_folders_other_label_error_is_raised() -> None:
+    labels = [{"id": "Label_0", "name": "x", "type": "user"}]
+    client = FakeGoogleClient(labels=labels, errors={"get_label:Label_0": "forbidden"})
+    with pytest.raises(ToolError, match="forbidden"):
+        await call(client, "list_folders")
+
+
 # --- list_messages -------------------------------------------------------------
 
 

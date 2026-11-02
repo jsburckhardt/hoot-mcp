@@ -19,6 +19,7 @@ from typing import Any, Final
 import httpx2
 
 from hoot.graph.errors import ErrorCode, GraphError
+from hoot.graph.limits import CappedTransport, ResponseTooLarge
 from hoot.graph.query import Query
 from hoot.graph.validation import validate_write_id
 
@@ -190,7 +191,9 @@ class GraphClient:
         self._timezone = timezone
         self._sleep = sleep
         self._http = httpx2.AsyncClient(
-            transport=_WriteGuard(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
+            transport=_WriteGuard(
+                CappedTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False))
+            ),
             timeout=httpx2.Timeout(timeout),
             follow_redirects=False,
             trust_env=False,
@@ -243,6 +246,9 @@ class GraphClient:
             # Token fetched per attempt so a refreshed token is used after throttling waits.
             try:
                 response = await send()
+            except ResponseTooLarge:
+                _log.warning("graph response exceeded the size cap; discarded")
+                raise GraphError("graph_error") from None
             except httpx2.TimeoutException:
                 _log.warning("graph request timed out")
                 raise GraphError("timeout") from None

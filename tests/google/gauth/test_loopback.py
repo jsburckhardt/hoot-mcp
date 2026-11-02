@@ -20,7 +20,7 @@ def run[T](coro: Coroutine[Any, Any, T]) -> T:
 
 def test_binds_loopback_ephemeral_port() -> None:
     async def main() -> tuple[str, int, str]:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             assert lst._server is not None
             host, port = lst._server.server_address[:2]
             return str(host), int(port), lst.redirect_uri
@@ -33,7 +33,7 @@ def test_binds_loopback_ephemeral_port() -> None:
 
 def test_accepts_first_valid_get_and_is_single_use() -> None:
     async def main() -> tuple[str, str, str, str]:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             first = await asyncio.to_thread(http_get, lst.port, "/?state=s&code=c")
             raw = await lst.wait(5)
             try:
@@ -61,27 +61,51 @@ def test_accepts_first_valid_get_and_is_single_use() -> None:
         ("/?state=s&code=c", None, "POST"),
         ("/?state=s&code=c", None, "HEAD"),
         ("http://127.0.0.1/?state=s&code=c", None, "GET"),  # absolute-form target
+        ("/?code=c", None, "GET"),  # no state
+        ("/?state=x&code=c", None, "GET"),  # wrong state
+        ("/?state=&code=c", None, "GET"),  # empty state
+        ("/?state=s&state=s&code=c", None, "GET"),  # duplicate state
+        ("/?state=ss&code=c", None, "GET"),  # prefix match is not a match
     ],
 )
 def test_rejects_wrong_requests_without_consuming(
     target: str, host: str | None, method: str
 ) -> None:
     async def main() -> tuple[str, str]:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             h = host.format(port=lst.port) if host else None
             status = await asyncio.to_thread(http_get, lst.port, target, host=h, method=method)
             # the listener still accepts the real redirect afterwards
-            await asyncio.to_thread(http_get, lst.port, "/?state=ok&code=ok")
+            await asyncio.to_thread(http_get, lst.port, "/?state=s&code=ok")
             return status, await lst.wait(5)
 
     status, raw = run(main())
     assert " 404 " in status or status.endswith(" 404")
-    assert raw == "/?state=ok&code=ok"
+    assert raw == "/?state=s&code=ok"
+
+
+def test_stray_request_does_not_consume_listener() -> None:
+    async def main() -> tuple[str, bool, str]:
+        async with Listener("s") as lst:
+            stray = await asyncio.to_thread(http_get, lst.port, "/?state=forged&code=evil")
+            pending = True
+            try:
+                await lst.wait(0.3)
+                pending = False
+            except TimeoutError:
+                pass
+            await asyncio.to_thread(http_get, lst.port, "/?state=s&code=real")
+            return stray, pending, await lst.wait(5)
+
+    stray, pending, raw = run(main())
+    assert " 404" in stray
+    assert pending  # the stray request ended nothing
+    assert raw == "/?state=s&code=real"
 
 
 def test_error_page_reflects_nothing() -> None:
     async def main() -> bytes:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
 
             def req() -> bytes:
                 with socket.create_connection(("127.0.0.1", lst.port), timeout=5) as sock:
@@ -99,7 +123,7 @@ def test_error_page_reflects_nothing() -> None:
 
 def test_timeout_raises() -> None:
     async def main() -> None:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             await lst.wait(0.2)
 
     with pytest.raises(TimeoutError):
@@ -108,7 +132,7 @@ def test_timeout_raises() -> None:
 
 def test_closed_after_exit() -> None:
     async def main() -> int:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             return lst.port
 
     port = run(main())
@@ -118,7 +142,7 @@ def test_closed_after_exit() -> None:
 
 def test_no_request_logging(capsys: pytest.CaptureFixture[str]) -> None:
     async def main() -> None:
-        async with Listener() as lst:
+        async with Listener("s") as lst:
             await asyncio.to_thread(http_get, lst.port, "/?state=s&code=SECRETCODE")
             await lst.wait(5)
 

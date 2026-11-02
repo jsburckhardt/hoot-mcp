@@ -1,21 +1,24 @@
 """One-shot loopback listener for the Google OAuth redirect (CC-google-auth).
 
 Bound to ``127.0.0.1`` on an ephemeral port only. Accepts exactly ``GET /``
-with a query and ``Host: 127.0.0.1:<port>``; everything else gets a fixed 404
-page. The first accepted request is the result (single use): the listener stops
-serving at once. Nothing from the request is reflected or logged.
-Validation of ``state``/``code`` happens in :func:`hoot.google.oauth.parse_redirect`.
+with a query holding exactly one ``state`` that matches the expected value
+(constant-time compare) and ``Host: 127.0.0.1:<port>``; everything else gets a
+fixed 404 page and the listener keeps listening, so a stray or forged request
+cannot consume it. The first accepted request is the result (single use): the
+listener stops serving at once. Nothing from the request is reflected or logged.
+Full validation of ``state``/``code`` happens in :func:`hoot.google.oauth.parse_redirect`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import TracebackType
 from typing import Final, cast
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 HOST: Final = "127.0.0.1"
 MAX_REQUEST_LINE: Final = 8192
@@ -31,8 +34,23 @@ class _Server(HTTPServer):
     allow_reuse_address = False
     # Set by the Listener; read by the handler.
     expected_host: str = ""
+    expected_state: bytes = b""
     deliver: object = None
     done: bool = False
+
+
+def _state_matches(query: str, expected: bytes) -> bool:
+    """Exactly one ``state`` parameter, equal (constant time) to ``expected``."""
+    if not expected:
+        return False
+    try:
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        return False
+    states = [value for key, value in pairs if key == "state"]
+    if len(states) != 1:
+        return False
+    return hmac.compare_digest(states[0].encode("utf-8", "surrogateescape"), expected)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -77,6 +95,7 @@ class _Handler(BaseHTTPRequestHandler):
             or not target.startswith("/?")
             or parts.path != "/"
             or hosts != [server.expected_host]
+            or not _state_matches(parts.query, server.expected_state)
         ):
             self._respond(404, _NOT_FOUND, "text/plain; charset=utf-8")
             return
@@ -88,13 +107,15 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class Listener:
-    """Async context manager: ``async with Listener() as l: raw = await l.wait(300)``.
+    """Async context manager: ``async with Listener(state) as l: raw = await l.wait(300)``.
 
     ``raw`` is the request target (``/?state=...&code=...``) of the first
-    accepted request. ``wait`` raises ``TimeoutError`` after ``timeout`` s.
+    accepted request whose single ``state`` equals ``state``. ``wait`` raises
+    ``TimeoutError`` after ``timeout`` s.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, state: str) -> None:
+        self._state = state.encode("utf-8")
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
         self._future: asyncio.Future[str] | None = None
@@ -123,6 +144,7 @@ class Listener:
         server = _Server((HOST, 0), _Handler)
         self.port = int(server.server_address[1])
         server.expected_host = f"{HOST}:{self.port}"
+        server.expected_state = self._state
         server.deliver = self._from_server
         self._server = server
         self._thread = threading.Thread(

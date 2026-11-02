@@ -47,6 +47,23 @@ forged state, wrong port/host/path, duplicate params, replay, timeout, `error=` 
   `hoot.auth.logout_detail`; errors are `AuthError(code, account, provider="google", hint=...)` (CC-auth
   Amendments). Tests live in `tests/google/gauth/` (a package, so its `fakes` module cannot clash with
   `tests/auth/fakes.py` under pytest or mypy).
+- 2026-11-02 (#42 review round 1):
+  - `Listener(state)` takes the expected state; a request without exactly one constant-time-matching
+    `state` gets the fixed 404 and listening continues — only a matching request ends it (a stray or
+    forged request cannot consume the login).
+  - After the token exchange the granted `scope` MUST equal the requested set (granular consent can
+    untick boxes); otherwise revoke best-effort and raise `AuthError("scope_mismatch", detail=…)` naming
+    missing/unrequested scopes (only well-formed Google scope names are echoed); nothing is stored.
+  - Invariant: mail is always enabled for Google, so a Gmail scope is always requested — the profile
+    address (and `--expect`) depends on it; `request_scopes` raises `ConfigError` otherwise.
+  - `build_auth_url(..., login_hint=None)`: `--expect` is sent as `login_hint`; the exact
+    (case-insensitive) match against the profile address is still enforced.
+  - `logout` revokes first, then deletes; a failed revoke still deletes and the CLI prints the
+    permissions URL.
+  - Refresh: after refreshing, the entry is re-read; if another process stored a newer entry
+    meanwhile (different refresh token or later expiry) it is kept and the fresh access token is only
+    returned, not written. The lock stays per event loop (cross-process: last-writer-newer wins).
+  - The CLI saves/restores the terminal mode of `/dev/tty` (fallback: stdin) around login.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

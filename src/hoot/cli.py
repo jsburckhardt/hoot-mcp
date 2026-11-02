@@ -17,6 +17,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from typing import Any
 
 from hoot import __version__, auth
 from hoot.config import (
@@ -62,20 +63,39 @@ def _read_paste() -> str:
 @contextlib.contextmanager
 def _tty_restored() -> Iterator[None]:
     """Restore the terminal mode afterwards: a pending ``getpass`` (paste fallback on a
-    daemon thread) may still have echo turned off when the loopback wins."""
+    daemon thread) may still have echo turned off when the loopback wins.
+
+    ``getpass`` turns echo off on ``/dev/tty`` when it can open it, so that is the
+    descriptor saved and restored; stdin is the fallback (no controlling terminal).
+    """
     try:
         import termios
-
-        fd = sys.stdin.fileno()
-        saved = termios.tcgetattr(fd)
-    except Exception:  # not a tty / no termios: nothing to restore
+    except ImportError:  # no termios (Windows): nothing to restore
         yield
         return
+    owned: int | None = None
+    fd: int | None = None
+    saved: list[Any] | None = None
+    try:
+        owned = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
+        fd = owned
+    except OSError:
+        with contextlib.suppress(Exception):
+            fd = sys.stdin.fileno()
+    if fd is not None:
+        try:
+            saved = termios.tcgetattr(fd)
+        except Exception:  # not a tty
+            saved = None
     try:
         yield
     finally:
-        with contextlib.suppress(Exception):
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        if fd is not None and saved is not None:
+            with contextlib.suppress(Exception):
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        if owned is not None:
+            with contextlib.suppress(OSError):
+                os.close(owned)
 
 
 def _cmd_login(config: Config, args: argparse.Namespace) -> int:
@@ -122,7 +142,8 @@ def _cmd_logout(config: Config, args: argparse.Namespace) -> int:
         print(
             "Google access revoked."
             if revoked
-            else "Could not confirm revocation with Google (the local entry is removed anyway)."
+            else "Could not confirm revocation with Google (the local entry is removed anyway); "
+            f"revoke hoot's access at {auth.consent_url(config)}"
         )
     print(f"To revoke consent, visit {auth.consent_url(config)}")
     return EXIT_OK

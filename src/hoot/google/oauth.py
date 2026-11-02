@@ -38,6 +38,8 @@ from hoot.auth.errors import AuthError
 from hoot.config import (
     CAP_MAIL_MARK,
     ENV_ALLOW_MAIL_MARK,
+    GMAIL_MODIFY,
+    GMAIL_READONLY,
     GOOGLE_CAPABILITY_SCOPES,
     PROVIDER_GOOGLE,
     Config,
@@ -86,10 +88,21 @@ def store_key(client_id: str) -> str:
 
 
 def request_scopes(config: Config) -> list[str]:
-    """Google scopes to request: ``gmail.modify`` replaces ``gmail.readonly`` with the mark flag."""
+    """Google scopes to request: ``gmail.modify`` replaces ``gmail.readonly`` with the mark flag.
+
+    Invariant: mail is always enabled for Google (``mail.read`` is in every
+    capability set), so a Gmail scope is always requested. Login depends on it:
+    the account address (and the ``--expect`` check) comes from the Gmail profile.
+    A calendar-only configuration is rejected here rather than failing later.
+    """
     scopes = required_scopes(enabled_capabilities(config), PROVIDER_GOOGLE)
     if not scopes:
         raise ConfigError("no capability with a Google scope is enabled")
+    if not scopes & {GMAIL_READONLY, GMAIL_MODIFY}:
+        raise ConfigError(
+            "Google sign-in needs a Gmail scope (the account address comes from the Gmail "
+            "profile); mail cannot be disabled for --provider google"
+        )
     return sorted(scopes)
 
 
@@ -114,23 +127,60 @@ def new_state() -> str:
 
 
 def build_auth_url(
-    client_id: str, redirect_uri: str, scopes: list[str], state: str, challenge: str
+    client_id: str,
+    redirect_uri: str,
+    scopes: list[str],
+    state: str,
+    challenge: str,
+    login_hint: str | None = None,
 ) -> str:
-    """Authorization URL (contains no secret: no verifier, no client secret)."""
-    query = urlencode(
-        {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "response_type": "code",
-            "scope": " ".join(scopes),
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": state,
-            "access_type": "offline",
-            "prompt": "consent",
-        }
-    )
-    return f"{AUTH_ENDPOINT}?{query}"
+    """Authorization URL (contains no secret: no verifier, no client secret).
+
+    ``login_hint`` (the ``--expect`` address) only pre-selects the account in
+    Google's chooser; the exact (case-insensitive) match is still enforced
+    against the Gmail profile address after the exchange.
+    """
+    params = {
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": " ".join(scopes),
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": state,
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    if login_hint:
+        params["login_hint"] = login_hint
+    return f"{AUTH_ENDPOINT}?{urlencode(params)}"
+
+
+_SCOPE_NAME_RE: Final = re.compile(
+    r"^(?:https://www\.googleapis\.com/auth/[a-z0-9._-]{1,64}|openid|email|profile)$"
+)
+
+
+def scope_mismatch(requested: list[str], granted: frozenset[str]) -> str | None:
+    """``None`` if ``granted`` equals the requested set, else a safe description.
+
+    Unticked granular-consent boxes show up as missing scopes; anything beyond
+    the request is extra. Only well-formed Google scope names are echoed.
+    """
+    want = frozenset(requested)
+    missing = sorted(want - granted)
+    extra = granted - want
+    if not missing and not extra:
+        return None
+    parts: list[str] = []
+    if missing:
+        parts.append("Missing: " + ", ".join(missing) + ".")
+    if extra:
+        named = sorted(s for s in extra if _SCOPE_NAME_RE.fullmatch(s))
+        unnamed = len(extra) - len(named)
+        listed = named + ([f"{unnamed} unrecognised scope(s)"] if unnamed else [])
+        parts.append("Not requested: " + ", ".join(listed) + ".")
+    return " ".join(parts)
 
 
 def parse_redirect(url: str, redirect_uri: str, state: str) -> str:
@@ -426,9 +476,10 @@ async def login(
     await asyncio.to_thread(store.ensure_secure, config.keyring_timeout)  # fail closed first
     verifier, challenge = pkce_pair()
     state = new_state()
-    async with Listener() as listener:
+    hint = expect.strip() if expect is not None and expect.strip() else None
+    async with Listener(state) as listener:
         redirect_uri = listener.redirect_uri
-        url = build_auth_url(client_id, redirect_uri, scopes, state, challenge)
+        url = build_auth_url(client_id, redirect_uri, scopes, state, challenge, login_hint=hint)
         prompt(
             "To sign in to Google, open this URL in a browser:\n"
             f"{url}\n"
@@ -465,6 +516,12 @@ async def login(
             if refresh:
                 await _revoke(http, refresh)
             raise _err("login_failed", config)
+        mismatch = scope_mismatch(scopes, frozenset(scope.split()))
+        if mismatch is not None:
+            await _revoke(http, refresh)  # best-effort; nothing stored
+            raise AuthError(
+                "scope_mismatch", config.account, provider=PROVIDER_GOOGLE, detail=mismatch
+            )
         try:
             email = await _profile_email(http, access)
         except AuthError:
@@ -482,7 +539,12 @@ async def login(
 
 
 async def logout(config: Config) -> tuple[bool, bool]:
-    """Delete the entry (and index row), then revoke best-effort: ``(removed, revoked)``."""
+    """Revoke best-effort, then delete the entry (and index row): ``(removed, revoked)``.
+
+    Revoking first means a keyring delete failure never leaves a live grant
+    behind silently; a revoke failure still deletes (the CLI then points at
+    the permissions page).
+    """
     key = _key(config)
     try:
         entry = await asyncio.to_thread(_load, config)
@@ -490,10 +552,10 @@ async def logout(config: Config) -> tuple[bool, bool]:
         if exc.code != "auth_required":  # keyring problems: do not pretend
             raise
         entry = None  # corrupt entry: still delete it, nothing to revoke
-    removed = await asyncio.to_thread(store.delete, key, config.account, config.keyring_timeout)
     revoked = False
     if entry is not None:
         revoked = await revoke(entry.refresh_token)
+    removed = await asyncio.to_thread(store.delete, key, config.account, config.keyring_timeout)
     return removed, revoked
 
 
@@ -549,6 +611,18 @@ async def get_access_token(config: Config) -> str:
         if entry.access_token and entry.expires_at - time.time() > REFRESH_MARGIN:
             return entry.access_token
         fresh = await _refresh(config, entry)
+        # Cross-process race (two `hoot serve`, or a re-login meanwhile): the lock is
+        # per event loop only, so re-read and keep whichever entry is newer.
+        try:
+            current = await asyncio.to_thread(_load, config)
+        except AuthError as exc:
+            raise _err(exc.code, config) from None
+        if current is None:  # logged out meanwhile: never resurrect the entry
+            raise _err("auth_required", config)
+        if current != entry and (
+            current.refresh_token != entry.refresh_token or current.expires_at >= fresh.expires_at
+        ):
+            return fresh.access_token  # the stored entry is newer: leave it untouched
         try:  # write back only if the entry still exists (logout race)
             await asyncio.to_thread(
                 store.save,

@@ -61,7 +61,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/config.py](src/hoot/config.py): typed env config, capabilities → scopes (CC-config)
 - [src/hoot/logging.py](src/hoot/logging.py): stderr logging + redaction (CC-logging)
 - [src/hoot/auth/](src/hoot/auth/): provider dispatch, MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
-- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors (CC-graph-client)
+- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors, 10 MiB response cap shared with Google (CC-graph-client)
 - [src/hoot/google/](src/hoot/google/): `client.py` async Gmail/Calendar client (typed GETs + one guarded modify POST), `validation.py` id rules (CC-google-client); `oauth.py` loopback + PKCE login, refresh, revoke and `loopback.py` 127.0.0.1 listener (CC-google-auth)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
