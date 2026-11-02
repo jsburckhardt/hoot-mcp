@@ -58,3 +58,36 @@ async def test_content_tool_envelope_schema_requires_untrusted_and_notice(
     bad = {"content": {"untrusted": False, "notice": "n", "fields": {}}}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(bad, out)
+
+
+@pytest.mark.anyio
+async def test_mark_read_schema_contract() -> None:
+    cfg = Config(allow_mail_mark=True)
+    granted = frozenset({"Mail.ReadWrite", "Calendars.Read", "offline_access"})
+    tools = {t.name: t for t in await build_server(cfg, granted, fake_deps(cfg)).list_tools()}
+    tool = tools["mark_read"]
+    ins, out = tool.input_schema, tool.output_schema
+    assert out is not None
+    assert ins.get("additionalProperties") is False
+    assert set(ins["properties"]) == {"ids", "read"}
+    assert ins["required"] == ["ids"]
+    ids = ins["properties"]["ids"]
+    assert ids["type"] == "array"
+    assert ids["items"] == {"type": "string"}
+    assert (ids["minItems"], ids["maxItems"], ids["uniqueItems"]) == (1, 50, True)
+    assert ins["properties"]["read"]["default"] is True
+    jsonschema.validate({"ids": ["a"], "read": False}, ins)
+    bad_inputs: list[dict[str, list[str]]] = [
+        {"ids": []},
+        {"ids": ["a", "a"]},
+        {"ids": [f"i{n}" for n in range(51)]},
+    ]
+    for bad_in in bad_inputs:
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad_in, ins)
+    # The id charset is enforced by the handler (tests/tools/test_mail_mark.py).
+    good = {"results": [{"id": "a", "status": "not_found", "error_code": None}], "updated": 0}
+    jsonschema.validate(good, out)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"results": [{"id": "a", "status": "deleted"}], "updated": 0}, out)
+    assert "content" not in out["properties"]  # never message content

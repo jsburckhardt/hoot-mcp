@@ -68,7 +68,7 @@ sequenceDiagram
 
     User->>CLI: hoot login
     CLI->>Auth: login(config, prompt=stderr)
-    Auth->>Auth: request_scopes(config) → Mail.Read Calendars.Read
+    Auth->>Auth: request_scopes(config) → Mail.Read Calendars.Read<br/>(HOOT_ALLOW_MAIL_MARK: Mail.ReadWrite instead of Mail.Read)
     Auth->>Store: ensure_secure(timeout) (allowlist + reachable)
     Auth->>MSAL: initiate_device_flow(scopes) (fresh empty cache)
     MSAL->>AAD: device code request
@@ -103,14 +103,14 @@ sequenceDiagram
     CLI->>Srv: run_stdio(config, scopes, make_deps(config))
     Srv->>Srv: setup_logging (stderr, redaction)
     Srv->>Reg: select_capabilities(config, scopes)
-    Note over Reg: READ caps → always<br/>WRITE caps → flag AND scope granted AND not over-scoped<br/>(v1: calendar.write inert)
+    Note over Reg: READ caps → always<br/>WRITE caps → flag AND scope granted AND not over-scoped<br/>(mail.mark: flag without Mail.ReadWrite → WARNING hoot login --account NAME,<br/>calendar.write inert)
     Reg-->>Srv: capabilities
     loop each ToolSpec
-        Srv->>Srv: _check_spec (kind, Envelope for content, extra=forbid) → add_tool
+        Srv->>Srv: _check_spec (kind, Envelope for content, extra=forbid, write annotations) → add_tool
     end
     Srv->>Srv: lock add_tool / remove_tool
     Agent->>Srv: initialize, tools/list
-    Srv-->>Agent: fixed tool set (7 read tools in v1)
+    Srv-->>Agent: fixed tool set (7 read tools, plus mark_read when opted in)
 ```
 
 ## Tool call: `get_message`
@@ -158,4 +158,23 @@ flowchart TD
     C --> D[sort by start client-side]
     D --> E[match NFC + casefold on subject, location, bodyPreview]
     E --> F[Envelope for matches<br/>scanned, scan_capped, scanned_until]
+```
+
+## Tool call: `mark_read` (opt-in, ADR-20261029-mail-mark)
+
+```mermaid
+sequenceDiagram
+    participant Agent as MCP client
+    participant Tool as tools.mail_mark mark_read
+    participant GC as GraphClient.set_message_read
+    participant Graph as graph.microsoft.com
+
+    Agent->>Tool: tools/call mark_read {ids (1..50), read}
+    Tool->>Tool: validate_id every id + uniqueness (before any request)
+    loop each id, sequential
+        GC->>Graph: PATCH /me/messages/{id} body {"isRead": read}
+        Graph-->>GC: 200 (body discarded) / 404 / error
+        GC-->>Tool: ok / GraphError(code)
+    end
+    Tool-->>Agent: {results: [{id, status, error_code?}], updated} (no content)
 ```

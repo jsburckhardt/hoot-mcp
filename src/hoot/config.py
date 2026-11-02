@@ -18,6 +18,7 @@ ENV_LOG_LEVEL = "HOOT_LOG_LEVEL"
 ENV_KEYRING_TIMEOUT = "HOOT_KEYRING_TIMEOUT"
 ENV_ALLOW_CALENDAR_WRITE = "HOOT_ALLOW_CALENDAR_WRITE"
 ENV_ACCOUNT = "HOOT_ACCOUNT"
+ENV_ALLOW_MAIL_MARK = "HOOT_ALLOW_MAIL_MARK"
 
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR"})
 DEFAULT_TIMEZONE = "UTC"
@@ -29,13 +30,18 @@ KEYRING_TIMEOUT_MAX = 60.0
 CAP_MAIL_READ = "mail.read"
 CAP_CALENDAR_READ = "calendar.read"
 CAP_CALENDAR_WRITE = "calendar.write"
+CAP_MAIL_MARK = "mail.mark"
 
 # ADR-20261026-scope-capability-model
 CAPABILITY_SCOPES: Mapping[str, str] = {
     CAP_MAIL_READ: "Mail.Read",
     CAP_CALENDAR_READ: "Calendars.Read",
     CAP_CALENDAR_WRITE: "Calendars.ReadWrite",
+    CAP_MAIL_MARK: "Mail.ReadWrite",  # ADR-20261029-mail-mark: no narrower Graph scope
 }
+# A scope that includes another one: when both would be requested, only the broader
+# one is (least privilege: one grant, not two). ``Mail.ReadWrite`` covers reading.
+SCOPE_IMPLIES: Mapping[str, str] = {"Mail.ReadWrite": "Mail.Read"}
 ALWAYS_SCOPES = frozenset({"offline_access"})
 
 _GUID_RE = re.compile(
@@ -58,6 +64,7 @@ class Config:
     log_level: str = DEFAULT_LOG_LEVEL
     keyring_timeout: float = DEFAULT_KEYRING_TIMEOUT
     allow_calendar_write: bool = False
+    allow_mail_mark: bool = False
     account: str | None = None  # None = legacy/default keyring entry
 
     def require_client_id(self) -> str:
@@ -161,27 +168,46 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
         log_level=_parse_log_level(source),
         keyring_timeout=_parse_keyring_timeout(source),
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
+        allow_mail_mark=_parse_flag(source, ENV_ALLOW_MAIL_MARK),
         account=_parse_account(source) if parse_account else None,
     )
 
 
 def enabled_capabilities(config: Config) -> frozenset[str]:
-    """Capabilities enabled in v1: read-only, regardless of config.
+    """Capabilities enabled: reads always; ``mail.mark`` iff ``HOOT_ALLOW_MAIL_MARK``.
 
     ADR-20261026-scope-capability-model rule 7: ``HOOT_ALLOW_CALENDAR_WRITE`` is
-    parsed and kept on ``Config`` but is inert in v1, so ``calendar.write`` is
-    never enabled here.
+    parsed and kept on ``Config`` but is inert, so ``calendar.write`` is never
+    enabled here. ``mail.mark`` is the first enabled write (ADR-20261029-mail-mark).
     """
-    del config  # flag intentionally ignored in v1 (ADR rule 7)
-    return frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ})
+    caps = {CAP_MAIL_READ, CAP_CALENDAR_READ}
+    if config.allow_mail_mark:
+        caps.add(CAP_MAIL_MARK)
+    return frozenset(caps)
 
 
-def required_scopes(caps: Iterable[str]) -> frozenset[str]:
-    """Union of Graph scopes for ``caps`` plus ``offline_access``."""
+def capability_scopes(caps: Iterable[str]) -> frozenset[str]:
+    """Every Graph scope of ``caps`` plus ``offline_access`` (no implication pruning).
+
+    This is the set a grant may contain without being over-scoped.
+    """
     scopes = set(ALWAYS_SCOPES)
     for cap in caps:
         try:
             scopes.add(CAPABILITY_SCOPES[cap])
         except KeyError:
             raise ConfigError("unknown capability requested") from None
+    return frozenset(scopes)
+
+
+def required_scopes(caps: Iterable[str]) -> frozenset[str]:
+    """Scopes to request for ``caps``: ``capability_scopes`` minus implied ones.
+
+    E.g. with ``mail.mark`` enabled, ``Mail.ReadWrite`` is requested instead of
+    ``Mail.Read`` (never both).
+    """
+    scopes = set(capability_scopes(caps))
+    for broad, narrow in SCOPE_IMPLIES.items():
+        if broad in scopes:
+            scopes.discard(narrow)
     return frozenset(scopes)

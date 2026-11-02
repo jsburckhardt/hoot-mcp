@@ -120,6 +120,7 @@ class FakeMSAL:
         self.max_active = 0
         self.flow_ok = True
         self.flow_scopes: list[str] | None = None
+        self.silent_scopes: list[str] | None = None
         self.device_result: dict[str, Any] | None = None
         self.device_uid = "uid-1"
         self.built: list[dict[str, Any]] = []
@@ -163,6 +164,7 @@ class FakeApp:
         ctl = self.ctl
         with ctl._guard:
             ctl.silent_calls += 1
+            ctl.silent_scopes = list(scopes)
             ctl.active += 1
             ctl.max_active = max(ctl.max_active, ctl.active)
         try:

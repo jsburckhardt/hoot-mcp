@@ -17,7 +17,7 @@ from hoot.config import Config
 from hoot.content import Envelope
 from hoot.logging import RedactionFilter, quiet_third_party, setup_logging
 from hoot.tools import registry
-from hoot.tools.base import Deps, ToolSpec
+from hoot.tools.base import Deps, Kind, ToolSpec
 from hoot.tools.deps import ToolDeps
 
 SERVER_NAME = "hoot"
@@ -41,6 +41,10 @@ def _check_spec(spec: ToolSpec[Any, Any], cap: registry.Capability, names: set[s
         raise ValueError(f"content tool {spec.name} output has no Envelope field")
     if spec.input_model.model_config.get("extra") != "forbid":
         raise ValueError(f"tool {spec.name} input model must set extra='forbid'")
+    if spec.kind is Kind.WRITE and (
+        spec.annotations is None or spec.annotations.read_only_hint is not False
+    ):
+        raise ValueError(f"write tool {spec.name} must declare read_only_hint=False")
     if spec.name in names:
         raise ValueError(f"duplicate tool {spec.name}")
 
@@ -97,6 +101,7 @@ def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps) -> 
                     spec.as_function(),
                     name=spec.name,
                     description=spec.description,
+                    annotations=spec.annotations,
                     structured_output=True,
                 )
                 _forbid_extra_args(server, spec.name)

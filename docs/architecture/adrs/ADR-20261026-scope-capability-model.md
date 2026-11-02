@@ -16,6 +16,7 @@ We will model features as **capabilities**, each mapping to Graph scopes and too
 | `mail.read` | always on | `Mail.Read` | list_folders, list_messages, get_message, search_messages | v1 |
 | `calendar.read` | always on | `Calendars.Read` | list_events, get_event, search_events | v1 |
 | `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` | `Calendars.ReadWrite` | create/update/delete_event, respond_event | v2 |
+| `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` | `Mail.ReadWrite` (replaces `Mail.Read`) | mark_read | v0.3.0 (ADR-20261029-mail-mark) |
 
 Plus `offline_access` for refresh tokens (`openid`/`profile` are added by MSAL).
 Rules:
@@ -44,7 +45,14 @@ Rules:
 - 2026-10-26 (#7): for the over-scope check (granted ⊆ enabled scopes), the OIDC scopes `openid`, `profile`,
   `email` and `offline_access` are ignored — MSAL adds them itself. Scopes are compared after strip + lower-case
   and removal of the `https://graph.microsoft.com/` and `00000003-0000-0000-c000-000000000000/` prefixes.
+- 2026-10-29 (#40, ADR-20261029-mail-mark): `mail.mark` is the first enabled write capability.
+  Rule 1 refined: a scope implied by another requested one is dropped (`Mail.ReadWrite` replaces
+  `Mail.Read`); the over-scope check still allows every scope of enabled capabilities. Rule 2: mail
+  read tools register with either `Mail.Read` or `Mail.ReadWrite`. Rule 3: a flagged write whose scope
+  is missing logs one WARNING naming `hoot login --account NAME`, and silent refresh requests only
+  granted scopes so reads keep working. Write tools must declare MCP annotations (`readOnlyHint=false`).
+  Rule 7 (calendar write inert) is unchanged.
 
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth
-- ADRs: ADR-20261026-auth-token-storage
+- ADRs: ADR-20261026-auth-token-storage, ADR-20261029-mail-mark

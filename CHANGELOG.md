@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `mark_read` hardening (#40 review): a write guard in the Graph client transport rejects every non-GET request
+  except `PATCH /me/messages/{id}` with body exactly `{"isRead": bool}` before sending; write-path ids must match
+  `[A-Za-z0-9_\-=+]` (no `/`); one 60 s deadline per call (leftovers `error`/`timeout`); INFO log of the changed
+  count; WARNING when the flag and consent are present but scopes exceed the enabled capabilities.
+
+### Fixed
+- Published MCP input schemas now carry the models' constraints and descriptions (e.g. `mark_read.ids`
+  `minItems: 1`, `maxItems: 50`, `uniqueItems: true`); previously only the bare type was published.
+
+## [0.3.0] - 2026-10-29
+
+### Added
+- Opt-in `mark_read(ids, read=true)` tool: marks 1–50 messages read/unread, per-id `ok`/`not_found`/`error`,
+  no message content. Enabled per account with `HOOT_ALLOW_MAIL_MARK=true` **and** `Mail.ReadWrite` consent
+  ([ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md)).
+- `GraphClient.set_message_read`: the only non-GET request (`PATCH /me/messages/{id}`, body `{"isRead": bool}`).
+- `hoot status` warns when `HOOT_ALLOW_MAIL_MARK` is set but `Mail.ReadWrite` is not granted.
+- MCP tool annotations for write tools.
+
+### Changed
+- With `HOOT_ALLOW_MAIL_MARK=true`, `hoot login` requests `Mail.ReadWrite` instead of `Mail.Read`.
+  Without it, requested scopes are unchanged.
+
+### Migration
+- No action needed for read-only use. To enable marking: set the flag in that account's MCP server `env`,
+  run `HOOT_ALLOW_MAIL_MARK=true hoot login --account NAME`, add `mark_read` to the client's tool allowlist.
+
 ## [0.2.0] - 2026-10-28
 
 ### Added

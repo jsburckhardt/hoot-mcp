@@ -18,3 +18,4 @@
 | [ADR-20261026-release-telemetry](ADR-20261026-release-telemetry.md) | SemVer releases via PyPI trusted publishing; no telemetry | Accepted | 2026-10-26 |
 | [ADR-20261027-risk-tiered-review](ADR-20261027-risk-tiered-review.md) | Risk-tiered review and merge | Accepted | 2026-10-27 |
 | [ADR-20261028-multi-account](ADR-20261028-multi-account.md) | Named accounts, one server instance per account | Accepted | 2026-10-28 |
+| [ADR-20261029-mail-mark](ADR-20261029-mail-mark.md) | Opt-in `mark_read` via `Mail.ReadWrite` | Accepted | 2026-10-29 |

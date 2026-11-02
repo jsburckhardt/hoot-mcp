@@ -30,6 +30,7 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [ADR-20261026-stdio-transport](docs/architecture/adrs/ADR-20261026-stdio-transport.md): stdio transport only
 - [ADR-20261027-risk-tiered-review](docs/architecture/adrs/ADR-20261027-risk-tiered-review.md): Risk-tiered review and merge
 - [ADR-20261028-multi-account](docs/architecture/adrs/ADR-20261028-multi-account.md): Named accounts (`--account`), one server instance per account via `HOOT_ACCOUNT`
+- [ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md): Opt-in `mark_read` (`HOOT_ALLOW_MAIL_MARK` + `Mail.ReadWrite`), the only write (one typed PATCH)
 - [ADR-20261026-supply-chain-pinning](docs/architecture/adrs/ADR-20261026-supply-chain-pinning.md): Pin everything and update deliberately
 - [ADR-20261026-untrusted-content](docs/architecture/adrs/ADR-20261026-untrusted-content.md): Treat mail and calendar content as untrusted data
 
@@ -56,10 +57,10 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/config.py](src/hoot/config.py): typed env config, capabilities → scopes (CC-config)
 - [src/hoot/logging.py](src/hoot/logging.py): stderr logging + redaction (CC-logging)
 - [src/hoot/auth/](src/hoot/auth/): MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
-- [src/hoot/graph/](src/hoot/graph/): async Graph client, typed Query, validation, errors (CC-graph-client)
+- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors (CC-graph-client)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
-- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `calendar.py` (read-only calendar tools) (CC-tool-registry)
+- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `calendar.py` (read-only calendar tools) (CC-tool-registry)
 - [tests/](tests/): pytest, deterministic, no network; Graph fixtures in [tests/fixtures/](tests/fixtures/) (CC-fixtures)
 - [scripts/record_fixture.py](scripts/record_fixture.py): scrub a live Graph payload (stdin) into a fixture (stdout); `just record-fixture`
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies

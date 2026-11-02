@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Type:** component
 - **Owns paths:** `src/hoot/config.py`, `tests/test_config.py`
-- **Related ADRs:** ADR-20261026-scope-capability-model, ADR-20261026-auth-token-storage, ADR-20261028-multi-account
+- **Related ADRs:** ADR-20261026-scope-capability-model, ADR-20261026-auth-token-storage, ADR-20261028-multi-account, ADR-20261029-mail-mark
 
 ## Purpose
 Single typed source of runtime settings from environment variables.
@@ -14,17 +14,18 @@ New work touches this component if it:
 - adds a capability flag
 
 ## Rules
-- MUST read config only from env (v1)
+- MUST read config only from env (this version)
 - MUST validate strictly and fail with secret-free messages
 - MUST NOT hard-code a client ID
 - MUST parse flags as exact true/false
 
 ## Interfaces
-`load_config() -> Config`; env: `HOOT_CLIENT_ID` (GUID, normalised to lowercase), `HOOT_TIMEZONE` (IANA, default `UTC`), `HOOT_LOG_LEVEL` (one of `DEBUG`/`INFO`/`WARNING`/`ERROR`, case-insensitive, default `WARNING`), `HOOT_ALLOW_CALENDAR_WRITE` (`true`/`false`), `HOOT_KEYRING_TIMEOUT` (decimal seconds matching `^\d+(\.\d+)?$`, inclusive bounds 0.5–60, default 5), `HOOT_ACCOUNT` (account name bound to `hoot serve`; surrounding whitespace stripped, then full match `ACCOUNT_RE` = `^[a-z0-9][a-z0-9-]{0,39}$`, no lowercasing; empty/unset → `None` = legacy entry; stored as `Config.account`). `validate_account(name) -> name` raises `ConfigError` without echoing the value (used by the CLI `--account` flag). Errors raise `ConfigError(Exception)` naming the variable, never its value, with no exception chaining. `enabled_capabilities()` returns only read capabilities in v1.
+`load_config() -> Config`; env: `HOOT_CLIENT_ID` (GUID, normalised to lowercase), `HOOT_TIMEZONE` (IANA, default `UTC`), `HOOT_LOG_LEVEL` (one of `DEBUG`/`INFO`/`WARNING`/`ERROR`, case-insensitive, default `WARNING`), `HOOT_ALLOW_CALENDAR_WRITE` (`true`/`false`), `HOOT_ALLOW_MAIL_MARK` (`true`/`false`, → `Config.allow_mail_mark`), `HOOT_KEYRING_TIMEOUT` (decimal seconds matching `^\d+(\.\d+)?$`, inclusive bounds 0.5–60, default 5), `HOOT_ACCOUNT` (account name bound to `hoot serve`; surrounding whitespace stripped, then full match `ACCOUNT_RE` = `^[a-z0-9][a-z0-9-]{0,39}$`, no lowercasing; empty/unset → `None` = legacy entry; stored as `Config.account`). `validate_account(name) -> name` raises `ConfigError` without echoing the value (used by the CLI `--account` flag). Errors raise `ConfigError(Exception)` naming the variable, never its value, with no exception chaining. `enabled_capabilities(config)` returns `mail.read`, `calendar.read`, plus `mail.mark` iff `allow_mail_mark` (never `calendar.write`). `CAPABILITY_SCOPES`: `mail.mark` → `Mail.ReadWrite`. `capability_scopes(caps)` = every scope of `caps` + `offline_access` (the over-scope allowance); `required_scopes(caps)` = the same minus scopes implied by another one (`SCOPE_IMPLIES`: `Mail.ReadWrite` ⊃ `Mail.Read`), i.e. what login requests.
 
 ## Expectations & invariants
 - Config is immutable after load
-- `HOOT_ALLOW_CALENDAR_WRITE` is accepted but inert in v1 (status warns)
+- `HOOT_ALLOW_CALENDAR_WRITE` is accepted but inert in this version (status warns)
+- Read-only config (no `HOOT_ALLOW_MAIL_MARK`) requests exactly `Mail.Read`, `Calendars.Read`, `offline_access`
 
 ## Testing
 `just test` — `tests/test_config.py`
