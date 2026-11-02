@@ -247,7 +247,7 @@ async def test_overall_deadline_marks_leftovers_timeout(monkeypatch: pytest.Monk
     assert len(calls) == 2  # nothing sent after the deadline
 
 
-# --- static (AST) checks: one HTTP client, one module ----------------------------
+# --- static (AST) checks: HTTP client only in the guarded client modules ----------
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "hoot"
 FORBIDDEN_MODULES = (
@@ -262,7 +262,10 @@ FORBIDDEN_MODULES = (
     "importlib",
 )
 ALLOWED_IMPORTS = {"importlib.metadata"}  # hoot/__init__.py: package version only
-HTTP_NAMES = {"httpx2", "_http", "GraphClient", "graph"}
+HTTP_NAMES = {"httpx2", "_http", "GraphClient", "graph", "GoogleClient", "google"}
+#: Modules allowed to import/use the HTTP client (CC-graph-client, CC-google-client,
+#: CC-google-auth): the two guarded API clients and the OAuth token/revoke client.
+HTTP_MODULES = {"graph/client.py", "graph/limits.py", "google/client.py", "google/oauth.py"}
 
 
 def _modules(node: ast.AST) -> list[str]:
@@ -303,14 +306,14 @@ def test_ast_no_other_http_stacks_or_dynamic_imports() -> None:
                 for bad in FORBIDDEN_MODULES:
                     assert mod != bad and not mod.startswith(bad + "."), (rel, mod)
                 if mod == "httpx2" or mod.startswith("httpx2."):
-                    assert rel == "graph/client.py", (rel, mod)
+                    assert rel in HTTP_MODULES, (rel, mod)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id not in {"__import__", "eval", "exec"}, rel
                 if node.func.id in {"getattr", "setattr"}:
-                    assert rel != "graph/client.py", rel
+                    assert rel not in HTTP_MODULES, rel
                     assert not (_names_in(node) & HTTP_NAMES), (rel, ast.unparse(node))
             if isinstance(node, ast.Attribute) and node.attr == "_http":
-                assert rel == "graph/client.py", rel
+                assert rel in HTTP_MODULES, rel
 
 
 def test_ast_http_client_calls_only_get_and_patch() -> None:
@@ -327,3 +330,33 @@ def test_ast_http_client_calls_only_get_and_patch() -> None:
     verbs = {"post", "put", "delete", "request", "send", "stream", "build_request"}
     attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not attrs & verbs, attrs & verbs
+
+
+def test_ast_google_client_calls_only_get_and_post() -> None:
+    """CC-google-client: ``self._http`` only get/post/aclose; no other verb anywhere."""
+    trees = _trees()
+    if "google/client.py" not in trees:
+        pytest.skip("google/client.py not on this branch yet (agent B, merged by the lead)")
+    tree = trees["google/client.py"]
+    calls = {
+        n.func.attr
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and isinstance(n.func.value, ast.Attribute)
+        and n.func.value.attr == "_http"
+    }
+    assert calls <= {"get", "post", "aclose"} and "post" in calls, calls
+    verbs = {"patch", "put", "delete", "request", "send", "stream", "build_request"}
+    attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    assert not attrs & verbs, attrs & verbs
+
+
+def test_ast_tools_never_touch_http() -> None:
+    """Google tools reach the network only through GoogleClient's typed methods."""
+    for rel in ("tools/gmail.py", "tools/gmail_mark.py", "tools/gcal.py"):
+        tree = _trees()[rel]
+        assert not any(
+            isinstance(n, ast.Attribute) and n.attr in {"_http", "post", "patch"}
+            for n in ast.walk(tree)
+        ), rel

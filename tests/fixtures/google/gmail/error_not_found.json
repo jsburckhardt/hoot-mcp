@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": 404,
+    "message": "Lorem ipsum dolor sit amet 1.",
+    "errors": [
+      {
+        "message": "Lorem ipsum dolor sit amet 1.",
+        "domain": "global",
+        "reason": "notFound"
+      }
+    ],
+    "status": "NOT_FOUND"
+  }
+}

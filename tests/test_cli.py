@@ -294,3 +294,257 @@ def test_invalid_hoot_account_not_echoed(
     assert main(["serve"]) == 1
     err = capsys.readouterr().err
     assert "HOOT_ACCOUNT" in err and "SECRET" not in err
+
+
+# --- Google provider (#42) -----------------------------------------------------------
+
+G_ID = "123456789012-abcdefghijklmnop0123456789abcdef.apps.googleusercontent.com"
+G_SECRET = "GOCSPX-FAKEsecretFAKEsecret0123"  # noqa: S105 - fake
+
+
+@pytest.fixture
+def genv(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HOOT_CLIENT_ID", raising=False)
+    monkeypatch.delenv("HOOT_ACCOUNT", raising=False)
+    monkeypatch.delenv("HOOT_ALLOW_MAIL_MARK", raising=False)
+    monkeypatch.setenv("HOOT_PROVIDER", "google")
+    monkeypatch.setenv("HOOT_GOOGLE_CLIENT_ID", G_ID)
+    monkeypatch.setenv("HOOT_GOOGLE_CLIENT_SECRET", G_SECRET)
+    monkeypatch.setattr(auth, "known_accounts", lambda config: [])
+    monkeypatch.setattr(auth, "index_unreadable", lambda config: False)
+
+
+def _fake_google_login(seen: dict[str, object]) -> Callable[..., str]:
+    def fake(
+        config: Config,
+        prompt: Callable[[str], None],
+        expect: str | None = None,
+        *,
+        read_paste: Callable[[], str] | None = None,
+        open_browser: bool = False,
+    ) -> str:
+        seen.update(
+            provider=config.provider,
+            account=config.account,
+            expect=expect,
+            open_browser=open_browser,
+            paste=read_paste,
+        )
+        prompt("To sign in to Google, open this URL in a browser:")
+        return "user@example.com"
+
+    return fake
+
+
+def test_login_google_provider_flag_and_browser(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import hoot.cli as cli
+
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(auth, "login", _fake_google_login(seen))
+    assert (
+        main(
+            [
+                "login",
+                "--provider",
+                "google",
+                "--account",
+                "gmail",
+                "--browser",
+                "--expect",
+                "user@example.com",
+            ]
+        )
+        == 0
+    )
+    assert seen["provider"] == "google" and seen["account"] == "gmail"
+    assert seen["open_browser"] is True and seen["expect"] == "user@example.com"
+    assert seen["paste"] is cli._read_paste
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "user@example.com" in captured.err
+    assert G_SECRET not in captured.err
+    assert "WARNING" not in captured.err
+
+
+def test_login_google_mark_flag_loud_warning(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOOT_ALLOW_MAIL_MARK", "true")
+    monkeypatch.setattr(auth, "login", _fake_google_login({}))
+    assert main(["login"]) == 0
+    err = capsys.readouterr().err
+    assert "WARNING" in err and "gmail.modify" in err and "SENDING" in err
+
+
+def test_read_paste_uses_getpass_on_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    import hoot.cli as cli
+
+    calls: list[tuple[str, object]] = []
+
+    def fake_getpass(prompt: str, stream: object = None) -> str:
+        calls.append((prompt, stream))
+        return "http://127.0.0.1:1/?state=s&code=c"
+
+    monkeypatch.setattr("getpass.getpass", fake_getpass)
+    assert cli._read_paste().startswith("http://127.0.0.1")
+    assert calls == [(cli.PASTE_PROMPT, sys.stderr)]
+
+
+def test_browser_flag_ignored_for_microsoft(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("HOOT_PROVIDER", raising=False)
+    monkeypatch.setattr(auth, "login", lambda config, prompt, expect=None: "user@example.com")
+    assert main(["login", "--browser"]) == 0
+    assert "--browser applies to --provider google only" in capsys.readouterr().err
+
+
+def test_provider_flag_differs_from_env_warns(
+    env: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("HOOT_PROVIDER", raising=False)
+    monkeypatch.setenv("HOOT_GOOGLE_CLIENT_ID", G_ID)
+    monkeypatch.setenv("HOOT_GOOGLE_CLIENT_SECRET", G_SECRET)
+    monkeypatch.setattr(auth, "logout_detail", lambda config: (False, False))
+    assert main(["logout", "--provider", "google"]) == 0
+    err = capsys.readouterr().err
+    assert "HOOT_PROVIDER=microsoft" in err and "hoot serve" in err
+
+
+def test_invalid_provider_flag_is_usage_error(
+    env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["status", "--provider", "yahoo-secret"]) == 2
+    assert "yahoo-secret" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ((True, True), "Google access revoked."),
+        (
+            (True, False),
+            "Could not confirm revocation with Google (the local entry is removed "
+            "anyway); revoke hoot's access at https://myaccount.google.com/permissions",
+        ),
+    ],
+)
+def test_logout_google_reports_revocation(
+    genv: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    result: tuple[bool, bool],
+    expected: str,
+) -> None:
+    monkeypatch.setattr(auth, "logout_detail", lambda config: result)
+    assert main(["logout", "--account", "gmail"]) == 0
+    out = capsys.readouterr().out
+    assert "Signed out (account gmail)" in out
+    assert expected in out
+    assert "https://myaccount.google.com/permissions" in out
+
+
+def test_logout_google_not_signed_in(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(auth, "logout_detail", lambda config: (False, False))
+    assert main(["logout"]) == 0
+    out = capsys.readouterr().out
+    assert "Not signed in" in out and "revoked" not in out
+
+
+def test_status_google(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    st = auth.AuthStatus(
+        "user@example.com",
+        frozenset({"https://www.googleapis.com/auth/gmail.readonly"}),
+        datetime(2026, 11, 2, tzinfo=UTC),
+        (),
+    )
+    seen: list[str] = []
+
+    def fake_status(config: Config) -> auth.AuthStatus:
+        seen.append(config.provider)
+        return st
+
+    monkeypatch.setattr(auth, "status", fake_status)
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert seen == ["google"]
+    assert "Provider: google" in out and "Account: user@example.com" in out
+
+
+def test_status_google_not_signed_in_hint(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(auth, "status", lambda config: auth.AuthStatus(None, frozenset(), None, ()))
+    assert main(["status", "--account", "gmail"]) == 0
+    assert "hoot login --provider google --account gmail" in capsys.readouterr().out
+
+
+def test_google_auth_error_message(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(config: Config) -> auth.AuthStatus:
+        raise auth.AuthError("auth_required", "gmail", provider="google", hint="google_refresh")
+
+    monkeypatch.setattr(auth, "status", boom)
+    assert main(["status", "--account", "gmail"]) == 1
+    err = capsys.readouterr().err
+    assert "hoot login --account gmail --provider google" in err and "7 days" in err
+
+
+def test_google_secret_invalid_not_echoed(
+    genv: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOOT_GOOGLE_CLIENT_SECRET", "bad secret value")
+    assert main(["status"]) == 1
+    err = capsys.readouterr().err
+    assert "HOOT_GOOGLE_CLIENT_SECRET" in err and "bad secret value" not in err
+
+
+def test_tty_restored_uses_dev_tty(monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import pty
+    import termios
+
+    import hoot.cli as cli
+
+    master, slave = pty.openpty()
+    opened: list[str] = []
+    real_open = os.open
+
+    def fake_open(path: str, flags: int, *a: object) -> int:
+        if path == "/dev/tty":
+            opened.append(path)
+            return os.dup(slave)
+        return real_open(path, flags, *a)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", fake_open)
+    try:
+        before = termios.tcgetattr(slave)
+        with cli._tty_restored():
+            mode = termios.tcgetattr(slave)
+            mode[3] &= ~termios.ECHO  # what a pending getpass leaves behind
+            termios.tcsetattr(slave, termios.TCSANOW, mode)
+        assert opened == ["/dev/tty"]
+        assert termios.tcgetattr(slave)[3] == before[3]
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_tty_restored_without_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    import hoot.cli as cli
+
+    def no_tty(path: str, flags: int, *a: object) -> int:
+        raise OSError("no controlling terminal")
+
+    monkeypatch.setattr("os.open", no_tty)
+    with cli._tty_restored():  # falls back to stdin (not a tty under pytest): no error
+        pass

@@ -5,6 +5,7 @@ from hoot.auth.core import (
     CONSENT_URL,
     RESERVED_SCOPES,
     AuthStatus,
+    consent_url,
     get_access_token,
     granted_scopes,
     has_legacy_entry,
@@ -12,6 +13,8 @@ from hoot.auth.core import (
     known_accounts,
     login,
     logout,
+    logout_detail,
+    mail_mark_granted,
     request_scopes,
     status,
 )
@@ -25,6 +28,7 @@ __all__ = [
     "SERVICE",
     "AuthError",
     "AuthStatus",
+    "consent_url",
     "get_access_token",
     "granted_scopes",
     "has_legacy_entry",
@@ -33,6 +37,8 @@ __all__ = [
     "known_accounts",
     "login",
     "logout",
+    "logout_detail",
+    "mail_mark_granted",
     "request_scopes",
     "status",
 ]

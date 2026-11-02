@@ -1,0 +1,33 @@
+{
+  "id": "f000000000000001",
+  "threadId": "f000000000000001",
+  "labelIds": [
+    "UNREAD",
+    "INBOX",
+    "CATEGORY_UPDATES",
+    "Label_1"
+  ],
+  "snippet": "Lorem ipsum dolor sit amet 1.",
+  "sizeEstimate": 0,
+  "historyId": "0",
+  "internalDate": "1768118400000",
+  "payload": {
+    "partId": "",
+    "mimeType": "multipart/alternative",
+    "filename": "",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Person 1 <user1@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Subject 1"
+      },
+      {
+        "name": "Date",
+        "value": "Sun, 11 Jan 2026 22:00:00 +0000"
+      }
+    ]
+  }
+}

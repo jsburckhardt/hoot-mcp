@@ -1,5 +1,11 @@
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
 import jsonschema  # type: ignore[import-untyped]
 import pytest
+from mcp.client import Client
 
 from hoot.config import Config
 from hoot.server import build_server
@@ -91,3 +97,51 @@ async def test_mark_read_schema_contract() -> None:
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"results": [{"id": "a", "status": "deleted"}], "updated": 0}, out)
     assert "content" not in out["properties"]  # never message content
+
+
+# --- Google tools (AC-9): same names/schemas; real outputs validate ---------------
+
+GOOGLE_FIX = Path(__file__).resolve().parents[1] / "fixtures" / "google"
+
+
+def _gload(name: str) -> Any:
+    return json.loads((GOOGLE_FIX / name).read_text(encoding="utf-8"))
+
+
+@pytest.mark.anyio
+async def test_google_tool_outputs_validate_against_published_schemas() -> None:
+    from hoot.config import CALENDAR_EVENTS_READONLY, GMAIL_MODIFY
+
+    from .fakes import GOOGLE_CONFIG, FakeGoogleClient, google_deps
+
+    cfg = replace(GOOGLE_CONFIG, allow_mail_mark=True)
+    mid = "f000000000000001"
+    client = FakeGoogleClient(
+        labels=_gload("gmail/labels.json")["labels"],
+        label_details={"INBOX": _gload("gmail/label_inbox.json")},
+        messages={mid: _gload("gmail/message_full.json")},
+        next_token="FAKEpagetoken1",  # noqa: S106 - fake page token
+        events=_gload("calendar/events_page.json")["items"],
+    )
+    rng = {"start": "2026-02-09T00:00:00Z", "end": "2026-02-16T00:00:00Z"}
+    calls: dict[str, dict[str, Any]] = {
+        "list_folders": {},
+        "list_messages": {"limit": 1},
+        "get_message": {"id": mid},
+        "search_messages": {"query": "is:unread"},
+        "list_events": rng,
+        "get_event": {"id": "fakeevent1"},
+        "search_events": {**rng, "query": "sync"},
+        "mark_read": {"ids": [mid]},
+    }
+    server = build_server(
+        cfg, frozenset({GMAIL_MODIFY, CALENDAR_EVENTS_READONLY}), google_deps(client, cfg)
+    )
+    tools = {t.name: t for t in await server.list_tools()}
+    assert set(tools) == set(calls)
+    async with Client(server) as mcp:
+        for name, args in calls.items():
+            jsonschema.validate(args, tools[name].input_schema)
+            result = await mcp.call_tool(name, args)
+            assert not result.is_error, name
+            jsonschema.validate(result.structured_content, tools[name].output_schema)

@@ -1,0 +1,116 @@
+{
+  "id": "f000000000000001",
+  "threadId": "f000000000000001",
+  "labelIds": [
+    "INBOX"
+  ],
+  "snippet": "Lorem ipsum dolor sit amet 1.",
+  "sizeEstimate": 0,
+  "historyId": "0",
+  "internalDate": "1768118400000",
+  "payload": {
+    "partId": "",
+    "mimeType": "multipart/mixed",
+    "filename": "",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Person 1 <user1@example.com>"
+      },
+      {
+        "name": "To",
+        "value": "Person 2 <user2@example.com>, user3@example.com"
+      },
+      {
+        "name": "Cc",
+        "value": "Person 3 <user4@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Subject 1"
+      },
+      {
+        "name": "Date",
+        "value": "Sun, 11 Jan 2026 22:00:00 +0000"
+      },
+      {
+        "name": "Content-Type",
+        "value": "multipart/mixed"
+      },
+      {
+        "name": "MIME-Version",
+        "value": "1.0"
+      }
+    ],
+    "body": {
+      "size": 0
+    },
+    "parts": [
+      {
+        "partId": "0",
+        "mimeType": "multipart/alternative",
+        "filename": "",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "multipart/alternative"
+          }
+        ],
+        "body": {
+          "size": 0
+        },
+        "parts": [
+          {
+            "partId": "0.0",
+            "mimeType": "text/plain",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              },
+              {
+                "name": "Content-Transfer-Encoding",
+                "value": "quoted-printable"
+              }
+            ],
+            "body": {
+              "data": "TG9yZW0gaXBzdW0gZG9sb3Igc2l0IGFtZXQgMi4=",
+              "size": 29
+            }
+          },
+          {
+            "partId": "0.1",
+            "mimeType": "text/html",
+            "filename": "",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ],
+            "body": {
+              "data": "PGh0bWw-PGJvZHk-PHA-TG9yZW0gaXBzdW0gZG9sb3Igc2l0IGFtZXQgMy48L3A-PC9ib2R5PjwvaHRtbD4=",
+              "size": 62
+            }
+          }
+        ]
+      },
+      {
+        "partId": "1",
+        "mimeType": "application/pdf",
+        "filename": "Name 1",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/pdf"
+          }
+        ],
+        "body": {
+          "attachmentId": "FAKEId0000000000000000000000000000000000001",
+          "size": 12345
+        }
+      }
+    ]
+  }
+}

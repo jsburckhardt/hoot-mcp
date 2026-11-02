@@ -25,3 +25,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261027-release](20261027-release/) | Release v0.1.0 workflows | [#12](https://github.com/jsburckhardt/hoot-mcp/issues/12) | [#37](https://github.com/jsburckhardt/hoot-mcp/pull/37) |
 | [20261028-multi-account](20261028-multi-account/) | Multi-account (v0.2) | [#38](https://github.com/jsburckhardt/hoot-mcp/issues/38) | [#39](https://github.com/jsburckhardt/hoot-mcp/pull/39) |
 | [20261029-mark-read](20261029-mark-read/) | Opt-in mark_read (v0.3) | [#40](https://github.com/jsburckhardt/hoot-mcp/issues/40) | [#41](https://github.com/jsburckhardt/hoot-mcp/pull/41) |
+| [20261102-gmail](20261102-gmail/) | Gmail + Google Calendar provider (v0.4) | [#42](https://github.com/jsburckhardt/hoot-mcp/issues/42) | [#47](https://github.com/jsburckhardt/hoot-mcp/pull/47) |

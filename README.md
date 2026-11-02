@@ -2,43 +2,49 @@
 
 Small, auditable [MCP](https://modelcontextprotocol.io) server (stdio) that gives an AI agent
 **read-only by default** access to the mail and calendar of a **personal Microsoft account**
-(Outlook.com / Hotmail / Live) via Microsoft Graph. The one optional write — marking messages
-read/unread — is off unless you enable it per account.
+(Outlook.com / Hotmail / Live, via Microsoft Graph) or a **Google account** (Gmail + Google
+Calendar, from v0.4.0). The one optional write — marking messages read/unread — is off unless you
+enable it per account.
 
 ## Why
 
 Giving an agent your mailbox is risky. hoot-mcp is built to keep that risk small and visible:
 
-- **Read-only by default.** Only `Mail.Read`, `Calendars.Read` and `offline_access` are requested.
+- **Read-only by default.** Microsoft: only `Mail.Read`, `Calendars.Read` and `offline_access` are
+  requested. Google: only `gmail.readonly` and `calendar.events.readonly`.
   Write capabilities are opt-in, per capability, and need *both* a flag and consent.
-- **Bring your own app.** You register your own Azure app (public client, no secret); hoot ships
-  no client ID and talks to nothing except Microsoft sign-in and Microsoft Graph.
+- **Bring your own app.** You register your own Azure app (public client, no secret) or Google Cloud
+  OAuth client; hoot ships no client ID and talks to nothing except the provider's sign-in and mail/calendar APIs.
 - **Tokens only in the OS keyring.** Exactly three keyring backends are allowed — Secret Service,
   libsecret (Linux) and macOS Keychain; every other backend (plaintext, file, null, Windows, third-party) is refused.
 - **Untrusted content is marked.** Every mail/calendar text field is sanitised and wrapped in an
   envelope with a random per-response nonce, plus a notice telling the agent it is data, not instructions.
 - **No telemetry**, no secrets or content in logs or errors, pinned dependencies, stdio transport only.
-- **Small.** A few Python modules on official SDKs (`mcp`, `msal`, `httpx2`, `keyring`).
+- **Small.** A few Python modules on official SDKs (`mcp`, `msal`, `httpx2`, `keyring`); Google support adds
+  no dependency (plain HTTPS through `httpx2`).
 
 See the [threat model](docs/threat-model.md) for what this does and does not protect against.
 
 ## Status
 
-**v0.3.0** — read-only mail and calendar; [multiple named accounts](#multiple-accounts); opt-in
-[`mark_read`](#marking-mail-as-read-opt-in) per account. Linux and macOS; Windows is not supported.
+**v0.4.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup);
+[multiple named accounts](#multiple-accounts); opt-in [`mark_read`](#marking-mail-as-read-opt-in) per account. Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
 
 ## Features
 
-| Tool | What it does | Scope |
-|---|---|---|
-| `list_folders` | List mail folders (optionally including child folders) | `Mail.Read` |
-| `list_messages` | List messages in a folder, newest first, with a paging cursor | `Mail.Read` |
-| `get_message` | Get one message including its plain-text body | `Mail.Read` |
-| `search_messages` | Free-text search across the mailbox | `Mail.Read` |
-| `list_events` | List calendar events in a date range (recurring series expanded) | `Calendars.Read` |
-| `get_event` | Get one event including its body and attendees | `Calendars.Read` |
-| `search_events` | Find events by text within a date range | `Calendars.Read` |
+| Tool | What it does | Microsoft scope | Google scope |
+|---|---|---|---|
+| `list_folders` | List mail folders (Gmail: labels) | `Mail.Read` | `gmail.readonly` |
+| `list_messages` | List messages in a folder, newest first, with a paging cursor | `Mail.Read` | `gmail.readonly` |
+| `get_message` | Get one message including its plain-text body | `Mail.Read` | `gmail.readonly` |
+| `search_messages` | Free-text search across the mailbox | `Mail.Read` | `gmail.readonly` |
+| `list_events` | List calendar events in a date range (recurring series expanded) | `Calendars.Read` | `calendar.events.readonly` |
+| `get_event` | Get one event including its body and attendees | `Calendars.Read` | `calendar.events.readonly` |
+| `search_events` | Find events by text within a date range | `Calendars.Read` | `calendar.events.readonly` |
+| `mark_read` (opt-in) | Mark up to 50 messages read/unread | `Mail.ReadWrite` | `gmail.modify` |
+
+Google scopes are `https://www.googleapis.com/auth/…`; Google covers the primary calendar only.
 
 Limits: mail tools return at most 50 messages per call; events and folders at most 100 per call; date ranges up to 366 days, bodies capped at 20 000 characters
 and other text fields at 1 000 characters (with an explicit truncation marker).
@@ -46,6 +52,8 @@ and other text fields at 1 000 characters (with an explicit truncation marker).
 ## Quick start
 
 ### 1. Register your own Azure app
+
+Using Gmail? Follow [Google (Gmail + Calendar) setup](#google-gmail--calendar-setup) instead of steps 1, 4 and 5.
 
 hoot uses an app registration that **you** own. It is free and has no secret.
 
@@ -73,15 +81,15 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 hash-enforced dependencies:
 
 ```sh
-gh release download v0.3.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.4.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c SHA256SUMS)
 uv venv ~/.local/share/hoot-mcp/venv --python 3.12
 VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
-VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.3.0-py3-none-any.whl
+VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.4.0-py3-none-any.whl
 ~/.local/share/hoot-mcp/venv/bin/hoot --version
 ```
 
-`uv tool install hoot-mcp==0.3.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
+`uv tool install hoot-mcp==0.4.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
 
 **Today (before a release exists)** — pick one:
 
@@ -202,6 +210,163 @@ Copilot CLI expands `${VAR}` in `env`, so the keyring bus address can come from 
 
 If the client cannot find `hoot`, use the absolute path (`which hoot`, typically `~/.local/bin/hoot`).
 
+## Google (Gmail + Calendar) setup
+
+From v0.4.0 a hoot server can serve a Google account instead of a Microsoft one (`HOOT_PROVIDER=google`;
+one provider per server). You create your own OAuth client in your own Google Cloud project — it is free.
+Google's console changes its labels from time to time; the steps below match the "Google Auth Platform" layout.
+
+### 1. Create the OAuth client (once)
+
+1. Open <https://console.cloud.google.com> with your Google account and **create a project**
+   (project picker → **New project**, any name, e.g. `hoot`). Make sure it is selected.
+2. **APIs & Services → Library**: search for and **Enable** both **Gmail API** and **Google Calendar API**.
+3. **Google Auth Platform** (*APIs & Services → OAuth consent screen*):
+   - **Branding**: app name (e.g. `hoot`), your address as user support and developer contact email. Save.
+   - **Audience**: user type **External**. While the app is in *Testing*, add your own Gmail address under
+     **Test users**.
+   - **Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/gmail.readonly` and
+     `https://www.googleapis.com/auth/calendar.events.readonly`. Add
+     `https://www.googleapis.com/auth/gmail.modify` **only** if you will enable
+     [`mark_read`](#mark_read-on-gmail). Save.
+4. **Clients → Create client** → application type **Desktop app**, any name → **Create**. Copy the
+   **Client ID** (`…apps.googleusercontent.com`) and the **Client secret**. Google says a desktop client's
+   secret is not confidential, but hoot still never logs or prints it; keep both out of shared repos.
+   No redirect URI needs to be registered (hoot uses a `127.0.0.1` loopback address).
+5. **Publishing status** (*Audience*). Pick one:
+   - **Recommended: Publish app** → *In production*, unverified. Fine for your own use: Google shows an
+     "unverified app" warning once at sign-in (**Advanced → Go to hoot (unsafe)**), and an unverified app
+     is capped at 100 users. Verification (verified-domain homepage, privacy policy, demo video, an annual
+     paid security assessment for Gmail scopes) is for apps distributed to others — not needed here.
+   - **Testing**: only listed test users can sign in, and per Google's documentation the refresh token
+     **expires 7 days** after consent, so you would run `hoot login` every week. Publishing avoids this
+     (also per Google's documentation; not yet confirmed by a live > 7-day test).
+
+### 2. Sign in
+
+[Install hoot](#2-install) and set up the [keyring](#3-keyring-prerequisites) first, then:
+
+```sh
+export HOOT_PROVIDER=google
+export HOOT_GOOGLE_CLIENT_ID="<id>.apps.googleusercontent.com"
+export HOOT_GOOGLE_CLIENT_SECRET="<client secret>"
+hoot login --provider google --account gmail --expect you@gmail.com
+```
+
+hoot prints a sign-in URL and waits (5 minutes) on a random port of `127.0.0.1`.
+
+- **Same machine with a browser:** open the URL (or add `--browser`), approve; the browser returns to hoot
+  and you see "Signed in as …".
+- **Headless server** (SSH, no browser): open the URL on **any** device and approve. The browser is then sent
+  to `http://127.0.0.1:PORT/?state=…&code=…` and shows "can't connect" — that is expected. Copy the **full
+  address from the address bar** and paste it at hoot's prompt (input is hidden), then Enter.
+  Alternatively forward the port first: `ssh -L PORT:127.0.0.1:PORT you@server` using the port in the
+  printed URL, then open the URL on your laptop.
+
+`--expect` is also sent to Google as `login_hint` (pre-selects that account in the chooser); after sign-in
+the Gmail profile address must match it exactly (case-insensitive, surrounding spaces ignored) or hoot
+refuses: it stores nothing and revokes the new grant.
+
+Google's consent screen lets you untick individual permissions. hoot needs every scope it asked for: if one
+is missing (or more was granted than requested) the grant is revoked, nothing is stored, and the error
+names the missing scopes — run `hoot login` again and leave every box ticked.
+
+```sh
+hoot status --provider google --account gmail   # address, granted scopes, token expiry, warnings
+hoot logout --provider google --account gmail   # revokes the grant at Google, then deletes the local tokens
+```
+
+If revocation cannot be confirmed (offline, Google error), the local tokens are deleted anyway and hoot
+prints the permissions page to remove access by hand. You can always review or remove access at
+<https://myaccount.google.com/permissions>.
+
+### 3. Configure the MCP client
+
+One server entry per Google account. **Hermes Agent** (`~/.hermes/config.yaml`):
+
+```yaml
+mcp_servers:
+  gmail:
+    command: "hoot"
+    args: ["serve"]
+    env:
+      HOOT_PROVIDER: "google"
+      HOOT_ACCOUNT: "gmail"
+      HOOT_GOOGLE_CLIENT_ID: "<id>.apps.googleusercontent.com"
+      HOOT_GOOGLE_CLIENT_SECRET: "<client secret>"
+      HOOT_TIMEZONE: "Europe/London"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"
+    tools:
+      include: [list_folders, list_messages, get_message, search_messages, list_events, get_event, search_events]
+      prompts: false
+      resources: false
+```
+
+Hermes takes `env` values literally (no `${VAR}` expansion is assumed here), so the client secret sits in
+`config.yaml`: keep that file private (`chmod 600 ~/.hermes/config.yaml`) and out of dotfile repos. Google
+treats a Desktop-app secret as not truly confidential, but anyone holding it plus a refresh token can use
+your grant. Clients that do expand variables (like Copilot CLI below) should use `${HOOT_GOOGLE_CLIENT_SECRET}`.
+
+With `HOOT_ALLOW_MAIL_MARK=true` and `gmail.modify` granted, `hoot serve` logs (stderr) the same
+send-capability warning as `hoot login` each time it registers `mark_read`.
+
+**GitHub Copilot CLI** (`~/.copilot/mcp-config.json`):
+
+```json
+{
+  "mcpServers": {
+    "gmail": {
+      "type": "local",
+      "command": "hoot",
+      "args": ["serve"],
+      "env": {
+        "HOOT_PROVIDER": "google",
+        "HOOT_ACCOUNT": "gmail",
+        "HOOT_GOOGLE_CLIENT_ID": "<id>.apps.googleusercontent.com",
+        "HOOT_GOOGLE_CLIENT_SECRET": "${HOOT_GOOGLE_CLIENT_SECRET}",
+        "HOOT_TIMEZONE": "Europe/London",
+        "DBUS_SESSION_BUS_ADDRESS": "${DBUS_SESSION_BUS_ADDRESS}"
+      },
+      "tools": [
+        "list_folders", "list_messages", "get_message", "search_messages",
+        "list_events", "get_event", "search_events"
+      ]
+    }
+  }
+}
+```
+
+A Microsoft and a Google server can run side by side (different entry names and `HOOT_ACCOUNT`s).
+
+### `mark_read` on Gmail
+
+Same opt-in as Microsoft (`HOOT_ALLOW_MAIL_MARK=true`, re-login with the flag set, add `mark_read` to the
+allowlist), but the scope is **`gmail.modify`, which Google describes as read, compose and send** (not
+permanent delete). hoot itself can only send `POST …/messages/{id}/modify` with exactly
+`{"removeLabelIds":["UNREAD"]}` or `{"addLabelIds":["UNREAD"]}` (a transport guard blocks everything else),
+but a stolen token could **send mail as you**. `hoot login` prints a warning when the flag is set. Enable it
+only if you really need it, and add `gmail.modify` to the consent screen's Data access first.
+
+```sh
+HOOT_ALLOW_MAIL_MARK=true hoot login --provider google --account gmail
+```
+
+### Differences from Outlook
+
+- **Folders are Gmail labels.** `list_folders` lists labels (flat: `include_children` has no effect,
+  `parent_id` is null). `list_messages` maps `inbox`, `sentitems`, `drafts`, `deleteditems` (Trash),
+  `junkemail` (Spam) and `msgfolderroot` (all mail); `archive`, `outbox` and `scheduled` return
+  `invalid_input`; any other value is a label id from `list_folders`.
+- **`has_attachments` is `null`** in `list_messages`/`search_messages` (Gmail metadata does not include it);
+  `get_message` fills it.
+- **Search uses Gmail syntax**: `search_messages` passes the query to Gmail, so operators like
+  `from:alice is:unread` work. Spam and Trash are excluded by default, but query operators such as
+  `in:spam`, `in:trash` or `in:anywhere` **do** reach them (read-only, like any other result).
+  `search_events` uses Google Calendar's server-side search (summary,
+  description, location, attendees), which matches more fields than the Outlook version.
+- **Calendar:** primary calendar only.
+- **`hoot logout` revokes** the grant at Google (Microsoft only deletes local tokens).
+
 ## Multiple accounts
 
 From v0.2.0 hoot can hold several personal Microsoft accounts. Give each a name
@@ -275,33 +440,38 @@ the variable but never echoes its value.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HOOT_CLIENT_ID` | — (required) | Application (client) ID of your app registration (GUID) |
+| `HOOT_CLIENT_ID` | — (required for microsoft) | Application (client) ID of your app registration (GUID) |
 | `HOOT_TIMEZONE` | `UTC` | IANA time zone for event times, e.g. `Europe/Berlin` |
 | `HOOT_LOG_LEVEL` | `WARNING` | `DEBUG`, `INFO`, `WARNING` or `ERROR` (case-insensitive; logs go to stderr) |
 | `HOOT_KEYRING_TIMEOUT` | `5` | Seconds to wait for the keyring (0.5–60) |
 | `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
 | `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.3.0** (`hoot status` warns) |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.4.0** (`hoot status` warns) |
+| `HOOT_PROVIDER` | `microsoft` | `microsoft` or `google`: which account type `hoot serve` (and, without `--provider`, `login`/`status`/`logout`) uses |
+| `HOOT_GOOGLE_CLIENT_ID` | — (required for google) | Desktop-app OAuth client ID, `<number>-<id>.apps.googleusercontent.com` |
+| `HOOT_GOOGLE_CLIENT_SECRET` | — (required for google) | Its client secret; never echoed or logged |
 
 Flags accept only `true` or `false` (case-insensitive); anything else is a configuration error.
 
 ## Permissions and capabilities
 
-| Capability | Enabled by | Graph scope | Tools | Version |
-|---|---|---|---|---|
-| `mail.read` | always | `Mail.Read` | list_folders, list_messages, get_message, search_messages | v1 |
-| `calendar.read` | always | `Calendars.Read` | list_events, get_event, search_events | v1 |
-| `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` **and** consented `Mail.ReadWrite` | `Mail.ReadWrite` (instead of `Mail.Read`) | mark_read | v0.3.0 |
-| `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` **and** consented `Calendars.ReadWrite` | `Calendars.ReadWrite` | create/update/delete event, respond to event | v2 (planned) |
+| Capability | Enabled by | Microsoft scope | Google scope | Tools | Version |
+|---|---|---|---|---|---|
+| `mail.read` | always | `Mail.Read` | `gmail.readonly` | list_folders, list_messages, get_message, search_messages | v1 (Google v0.4.0) |
+| `calendar.read` | always | `Calendars.Read` | `calendar.events.readonly` | list_events, get_event, search_events | v1 (Google v0.4.0) |
+| `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` **and** consented scope | `Mail.ReadWrite` (instead of `Mail.Read`) | `gmail.modify` (instead of `gmail.readonly`; **can send mail**) | mark_read | v0.3.0 (Google v0.4.0) |
+| `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` **and** consented `Calendars.ReadWrite` | `Calendars.ReadWrite` | — | create/update/delete event, respond to event | v2 (planned, Microsoft) |
 
-`offline_access` is also requested so hoot can refresh tokens silently.
+Microsoft also gets `offline_access` so hoot can refresh tokens silently; Google gets the same through
+`access_type=offline` (no extra scope). No `openid`/`email`/`profile` scopes are requested from Google.
 
 - `hoot login` requests exactly the scopes of the enabled capabilities — nothing more.
 - Write tools will only **exist** when the flag is on **and** the scope was granted; otherwise the
   agent never sees them.
 - If your granted consent is broader than what is enabled (e.g. after turning a flag off),
   `hoot status` warns and no write tools are registered. Revoke old consent at
-  <https://account.live.com/consent/Manage> and run `hoot login` again.
+  <https://account.live.com/consent/Manage> (Google: `hoot logout --provider google` or
+  <https://myaccount.google.com/permissions>) and run `hoot login` again.
 
 Design: [ADR scope-capability-model](docs/architecture/adrs/ADR-20261026-scope-capability-model.md).
 
@@ -396,7 +566,11 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
   Protect, retain and delete them like the mailbox itself.
 - **On shared machines run `hoot logout`** when done; tokens otherwise stay in your keyring.
 - **If you suspect compromise**, revoke the app's consent at <https://account.live.com/consent/Manage>
-  (logout alone only deletes local tokens), then sign in again.
+  (Microsoft logout only deletes local tokens) or <https://myaccount.google.com/permissions>, then sign in again.
+- **Google `gmail.modify` can send mail.** Enable `mark_read` on Gmail only if you need it; the read-only
+  scopes cannot send.
+- **The Google client secret** sits in your MCP client config. Google treats desktop-app secrets as
+  non-confidential, but anyone with it and your consent screen could impersonate your app's name; keep it private.
 
 ## Troubleshooting
 
@@ -404,11 +578,16 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 |---|---|---|
 | `keyring_unavailable` — "OS keyring is locked or unreachable" | Secret Service locked, not running, or not reachable in time | Unlock the keyring; make sure `DBUS_SESSION_BUS_ADDRESS` is set both for `hoot login` and in the MCP client's `env`; raise `HOOT_KEYRING_TIMEOUT` if unlocking is slow |
 | `keyring_insecure` — "No secure OS keyring available" | Only a plaintext/file/null backend found (e.g. headless Linux without Secret Service, or Windows) | Install and run GNOME Keyring or another Secret Service provider, or use macOS. hoot will not store tokens insecurely |
-| `auth_required` — "Not signed in or session expired" | No tokens, a different `HOOT_CLIENT_ID`, or the refresh token expired or was revoked | Run `hoot login` with the same `HOOT_CLIENT_ID` the server uses, then restart the MCP client |
+| `auth_required` — "Not signed in or session expired" | No tokens, a different `HOOT_CLIENT_ID` (Google: `HOOT_GOOGLE_CLIENT_ID`), or the refresh token expired or was revoked | Run `hoot login` (Google: `--provider google`) with the same client ID and `--account` the server uses, then restart the MCP client |
 | `configuration error: HOOT_TIMEZONE …` | Not a valid IANA name | Use names like `America/New_York`, not `EST` or `+10:00` |
 | Event times look shifted | `HOOT_TIMEZONE` unset (defaults to `UTC`) | Set `HOOT_TIMEZONE` in the MCP client's `env` |
 | No `mark_read` tool | Flag missing in the server's `env`, or `Mail.ReadWrite` not granted (server log warns) | See [Marking mail as read](#marking-mail-as-read-opt-in); re-run `hoot login --account NAME` with the flag set, restart the client |
-| No calendar write tools | Expected in v0.3.0 | Calendar write is planned for v2 |
+| No calendar write tools | Expected in v0.4.0 | Calendar write is planned for v2 |
+| Google: "Access blocked" / `access_denied` / "Google hasn't verified this app" | App in *Testing* and your address is not a test user; or you clicked *Back to safety*; or the scopes are missing from Data access | Add yourself under **Audience → Test users** (or publish the app), then on the warning click **Advanced → Go to … (unsafe)**; check both APIs are enabled and the scopes are listed |
+| Google: `redirect_uri_mismatch` | The client is not a **Desktop app** (e.g. *Web application*) | Create a new client of type **Desktop app** and use its ID and secret |
+| Google: `auth_required` "… refresh token expired or revoked (apps in publishing status Testing expire after 7 days)" | `invalid_grant`: app in Testing (7-day expiry), access removed at myaccount.google.com, or password change | `hoot login --provider google --account NAME` again; publish the app to avoid weekly re-login |
+| Google: login times out / "login failed" after pasting | URL incomplete, from an older attempt, or more than 5 minutes passed | Start `hoot login` again and paste the **whole** `http://127.0.0.1:…` address from the newest attempt |
+| `configuration error: HOOT_GOOGLE_CLIENT_ID …` | Missing, or not a `….apps.googleusercontent.com` ID | Copy the Client ID of the Desktop-app client |
 
 `hoot status` shows the account, granted scopes, token expiry and warnings; it never prints tokens.
 `HOOT_LOG_LEVEL=DEBUG` gives more detail on stderr (still no tokens or content).

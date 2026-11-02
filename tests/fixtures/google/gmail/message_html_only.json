@@ -1,0 +1,38 @@
+{
+  "id": "f000000000000001",
+  "threadId": "f000000000000002",
+  "labelIds": [
+    "UNREAD",
+    "INBOX"
+  ],
+  "snippet": "Lorem ipsum dolor sit amet 1.",
+  "internalDate": "1767592800000",
+  "historyId": "0",
+  "payload": {
+    "partId": "",
+    "mimeType": "text/html",
+    "filename": "",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Person 1 <user1@example.com>"
+      },
+      {
+        "name": "To",
+        "value": "user2@example.com"
+      },
+      {
+        "name": "Subject",
+        "value": "Subject 1"
+      },
+      {
+        "name": "Content-Type",
+        "value": "text/html; charset=iso-8859-1"
+      }
+    ],
+    "body": {
+      "data": "PGh0bWw-PGJvZHk-PHA-TG9yZW0gaXBzdW0gZG9sb3Igc2l0IGFtZXQgMi48L3A-PC9ib2R5PjwvaHRtbD4=",
+      "size": 62
+    }
+  }
+}

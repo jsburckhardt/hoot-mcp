@@ -627,3 +627,26 @@ def test_guard_blocks_before_sending_even_via_raw_http_client(
     with pytest.raises(WriteGuardError):
         run(go())
     assert rec.requests == []  # never reached the (mock) network transport
+
+
+async def _chunks(total: int, size: int = 1024 * 1024) -> Any:
+    sent = 0
+    while sent < total:
+        yield b" " * min(size, total - sent)
+        sent += size
+
+
+def test_response_size_capped() -> None:
+    from hoot.graph.limits import MAX_RESPONSE_BYTES
+
+    big = MAX_RESPONSE_BYTES + 1
+    rec = Recorder(
+        httpx2.Response(200, content=b" " * big),
+        httpx2.Response(200, content=_chunks(big)),
+        httpx2.Response(200, json={"id": "me"}),
+    )
+    for _ in range(2):
+        with pytest.raises(GraphError) as ei:
+            run(_get(rec.client(), "/me"))
+        assert ei.value.code == "graph_error"
+    assert run(_get(rec.client(), "/me")) == {"id": "me"}

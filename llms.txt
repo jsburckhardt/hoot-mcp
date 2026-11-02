@@ -1,6 +1,6 @@
 # hoot-mcp
 
-> Small, auditable stdio MCP server giving an agent access to a personal Microsoft account (Outlook.com/Hotmail) via Microsoft Graph. Read-only by default; write capabilities opt-in. Python 3.12, uv, mcp 2.x, msal, httpx2, keyring.
+> Small, auditable stdio MCP server giving an agent access to a personal Microsoft account (Outlook.com/Hotmail, via Microsoft Graph) or a Google account (Gmail + Google Calendar). Read-only by default; write capabilities opt-in. Python 3.12, uv, mcp 2.x, msal, httpx2, keyring.
 
 Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-components your change touches.
 
@@ -31,6 +31,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [ADR-20261027-risk-tiered-review](docs/architecture/adrs/ADR-20261027-risk-tiered-review.md): Risk-tiered review and merge
 - [ADR-20261028-multi-account](docs/architecture/adrs/ADR-20261028-multi-account.md): Named accounts (`--account`), one server instance per account via `HOOT_ACCOUNT`
 - [ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md): Opt-in `mark_read` (`HOOT_ALLOW_MAIL_MARK` + `Mail.ReadWrite`), the only write (one typed PATCH)
+- [ADR-20261102-google-provider](docs/architecture/adrs/ADR-20261102-google-provider.md): Google (Gmail + Calendar) as a second provider per server (`HOOT_PROVIDER`)
+- [ADR-20261102-google-oauth](docs/architecture/adrs/ADR-20261102-google-oauth.md): Google sign-in via loopback + PKCE on httpx2 (0 new deps), tokens in keyring
 - [ADR-20261026-supply-chain-pinning](docs/architecture/adrs/ADR-20261026-supply-chain-pinning.md): Pin everything and update deliberately
 - [ADR-20261026-untrusted-content](docs/architecture/adrs/ADR-20261026-untrusted-content.md): Treat mail and calendar content as untrusted data
 
@@ -43,6 +45,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [CC-dependencies](docs/architecture/core-components/CC-dependencies.md): Dependency management
 - [CC-dev-environment](docs/architecture/core-components/CC-dev-environment.md): Development environment
 - [CC-fixtures](docs/architecture/core-components/CC-fixtures.md): Fixture policy (synthetic, scrubbed), recorder script, fixture guard
+- [CC-google-auth](docs/architecture/core-components/CC-google-auth.md): Google OAuth (loopback + PKCE) and token refresh
+- [CC-google-client](docs/architecture/core-components/CC-google-client.md): Gmail + Google Calendar HTTP client
 - [CC-graph-client](docs/architecture/core-components/CC-graph-client.md): Microsoft Graph client
 - [CC-logging](docs/architecture/core-components/CC-logging.md): Logging and redaction
 - [CC-sanitiser](docs/architecture/core-components/CC-sanitiser.md): Untrusted content sanitiser
@@ -56,12 +60,13 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/cli.py](src/hoot/cli.py): `hoot` CLI entry point (CC-cli)
 - [src/hoot/config.py](src/hoot/config.py): typed env config, capabilities → scopes (CC-config)
 - [src/hoot/logging.py](src/hoot/logging.py): stderr logging + redaction (CC-logging)
-- [src/hoot/auth/](src/hoot/auth/): MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
-- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors (CC-graph-client)
+- [src/hoot/auth/](src/hoot/auth/): provider dispatch, MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
+- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors, 10 MiB response cap shared with Google (CC-graph-client)
+- [src/hoot/google/](src/hoot/google/): `client.py` async Gmail/Calendar client (typed GETs + one guarded modify POST), `validation.py` id rules (CC-google-client); `oauth.py` loopback + PKCE login, refresh, revoke and `loopback.py` 127.0.0.1 listener (CC-google-auth)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
-- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `calendar.py` (read-only calendar tools) (CC-tool-registry)
-- [tests/](tests/): pytest, deterministic, no network; Graph fixtures in [tests/fixtures/](tests/fixtures/) (CC-fixtures)
+- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `calendar.py` (read-only calendar tools); Google: `gmail.py`, `gmail_mark.py`, `gcal.py` (same tool names, `HOOT_PROVIDER=google`) (CC-tool-registry)
+- [tests/](tests/): pytest, deterministic, no network; Graph and Google fixtures in [tests/fixtures/](tests/fixtures/); end-to-end Google test [tests/test_google_e2e.py](tests/test_google_e2e.py) (CC-fixtures)
 - [scripts/record_fixture.py](scripts/record_fixture.py): scrub a live Graph payload (stdin) into a fixture (stdout); `just record-fixture`
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 

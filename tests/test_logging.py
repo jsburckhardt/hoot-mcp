@@ -136,3 +136,45 @@ def test_actual_handler_stream_is_redacted() -> None:
     assert "NOPE" not in out
     assert out.count("[REDACTED]") >= 4
     assert "hoot.test.stream" in out and "RuntimeError" in out
+
+
+# --- Google token shapes (#42) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("token ya29.a0AfB_FAKE-token.x end", "ya29.a0AfB_FAKE-token.x"),
+        ("refresh 1//0gFAKE-refresh_token end", "1//0gFAKE-refresh_token"),
+        ("secret GOCSPX-FAKEsecret_123 end", "GOCSPX-FAKEsecret_123"),
+        ("pasted 4/0AFAKEcode-123 end", "4/0AFAKEcode-123"),
+        ("code_verifier=FAKEverifier-abc&x=1", "FAKEverifier-abc"),
+        ("token=FAKErevoke123", "FAKErevoke123"),
+        ('{"token": "FAKEjsontok"}', "FAKEjsontok"),
+        ("http://127.0.0.1:5555/?state=s&code=4/0FAKE&scope=x", "4/0FAKE"),
+        ("pasted 4/1AFAKEcode-456 end", "1AFAKEcode-456"),  # not only 4/0
+        ("encoded 4%2F0AFAKEcode-789 end", "0AFAKEcode-789"),
+        ("encoded 4%2f0AFAKEcode-lower end", "0AFAKEcode-lower"),
+        ("redirect /?state=s&code=4%2F0AFAKEq&scope=x", "0AFAKEq"),
+        ("refresh 1%2F%2F0gFAKE-encoded end", "0gFAKE-encoded"),
+        ("refresh 1%2f%2f0gFAKE-lower end", "0gFAKE-lower"),
+    ],
+)
+def test_redact_google(text: str, secret: str) -> None:
+    out = redact(text)
+    assert secret not in out
+    assert "[REDACTED]" in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "pageToken=abc",
+        "nextPageToken: xyz",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "due 4/12 and 14/2026",
+        "ratio 1/2",
+    ],
+)
+def test_redact_google_leaves_plain(text: str) -> None:
+    assert redact(text) == text
