@@ -1,0 +1,11 @@
+{
+  "id": "INBOX",
+  "name": "INBOX",
+  "type": "system",
+  "messagesTotal": 120,
+  "messagesUnread": 7,
+  "threadsTotal": 90,
+  "threadsUnread": 5,
+  "messageListVisibility": "show",
+  "labelListVisibility": "labelShow"
+}

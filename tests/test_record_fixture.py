@@ -561,3 +561,209 @@ def test_cli_internal_error_is_generic(
     assert _run(monkeypatch, dumps({"subject": "ann@hotmail.com"})) == 5
     out, err = capsys.readouterr()
     assert out == "" and "hotmail" not in err and "leak" not in err
+
+
+# --- Google (Gmail v1 / Calendar v3) shapes (AC-11) ----------------------------------
+
+
+def _b64u(text: str) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+GMAIL_SAMPLE: dict[str, Any] = {
+    "id": "18c2a3b4c5d6e7f8",
+    "threadId": "18c2a3b4c5d6e7f0",
+    "labelIds": ["UNREAD", "INBOX", "Label_3456789012345678901", "CATEGORY_SOCIAL"],
+    "snippet": "Hi Ann, call me on +61 412 345 678",
+    "historyId": "8812345",
+    "internalDate": "1793520000000",
+    "sizeEstimate": 4242,
+    "payload": {
+        "partId": "",
+        "mimeType": "multipart/alternative",
+        "filename": "",
+        "headers": [
+            {"name": "Received", "value": "from mx.real-host.io (203.0.113.9)"},
+            {"name": "From", "value": "Ann Smith <ann@gmail.com>"},
+            {"name": "To", "value": "Bob <bob@hotmail.com>, carol@real-host.io"},
+            {"name": "Subject", "value": "Dinner with Ann"},
+            {"name": "Date", "value": "Mon, 02 Nov 2026 09:20:31 +1100"},
+            {"name": "Message-ID", "value": "<CAF=abc@mail.gmail.com>"},
+            {"name": "Content-Type", "value": 'multipart/alternative; boundary="b1"'},
+            {"name": "X-Google-Smtp-Source", "value": "AGHT+IEsecret"},
+        ],
+        "body": {"size": 0},
+        "parts": [
+            {
+                "partId": "0",
+                "mimeType": "text/plain",
+                "filename": "",
+                "headers": [{"name": "Content-Type", "value": 'text/plain; charset="UTF-8"'}],
+                "body": {"size": 21, "data": _b64u("Hi Ann, see you at 12 Secret St")},
+            },
+            {
+                "partId": "1",
+                "mimeType": "application/pdf",
+                "filename": "Ann-passport.pdf",
+                "headers": [],
+                "body": {"size": 999, "attachmentId": "ANGjdJ8wSecretAttachmentIdValue12345"},
+            },
+        ],
+    },
+}
+
+
+def test_scrub_gmail_message() -> None:
+    out = rf.scrub(GMAIL_SAMPLE)
+    text = dumps(out)
+    for secret in ("Ann", "gmail", "hotmail", "real-host", "412", "Secret", "18c2a3", "passport"):
+        assert secret not in text, secret
+    assert out["id"] == "f000000000000001" and len(out["id"]) == 16
+    assert out["threadId"] == "f000000000000002"
+    assert out["labelIds"] == ["UNREAD", "INBOX", "Label_1", "CATEGORY_SOCIAL"]
+    assert out["historyId"] == "0" and out["sizeEstimate"] == 0
+    names = [h["name"] for h in out["payload"]["headers"]]
+    assert names == ["From", "To", "Subject", "Date", "Content-Type"]  # others dropped
+    hdr = {h["name"]: h["value"] for h in out["payload"]["headers"]}
+    assert hdr["From"] == "Person 1 <user1@example.com>"
+    assert hdr["To"] == "Person 2 <user2@example.com>, user3@example.com"
+    assert hdr["Subject"] == "Subject 1" and hdr["Content-Type"] == "multipart/alternative"
+    assert hdr["Date"].endswith(":00:00 +0000")
+    plain = out["payload"]["parts"][0]["body"]
+    import base64
+
+    decoded = base64.urlsafe_b64decode(plain["data"]).decode()
+    assert re.fullmatch(r"Lorem ipsum dolor sit amet \d+\.", decoded)
+    assert plain["size"] == len(decoded)
+    att = out["payload"]["parts"][1]
+    assert att["filename"].startswith("Name ") and att["body"]["attachmentId"].startswith("FAKE")
+    # internalDate shifted with the same whole-week offset as the Date header, hour-floored
+    ms = int(out["internalDate"])
+    assert ms % 3_600_000 == 0
+    assert rf.find_personal_data(out) == []
+    assert rf.scrub(out) == out
+
+
+def test_scrub_gmail_is_deterministic() -> None:
+    assert rf.scrub(json.loads(dumps(GMAIL_SAMPLE))) == rf.scrub(GMAIL_SAMPLE)
+
+
+CAL_SAMPLE: dict[str, Any] = {
+    "kind": "calendar#events",
+    "nextPageToken": "CigKGjVyMm04bjRiNnYwYzF4",
+    "items": [
+        {
+            "kind": "calendar#event",
+            "etag": '"3181161784712000"',
+            "id": "7k3q9h2l0m4n6p8r1s5t7v9a2b_20261104T230000Z",
+            "recurringEventId": "7k3q9h2l0m4n6p8r1s5t7v9a2b",
+            "status": "confirmed",
+            "summary": "Ann's birthday",
+            "description": "<b>Bring</b> cake to 12 Secret St",
+            "location": "12 Secret St",
+            "htmlLink": "https://www.google.com/calendar/event?eid=abc",
+            "hangoutLink": "https://meet.google.com/abc-defg-hij",
+            "start": {"dateTime": "2026-11-05T10:00:00+11:00", "timeZone": "Australia/Sydney"},
+            "end": {"date": "2026-11-06"},
+            "transparency": "transparent",
+            "eventType": "weirdFutureType",
+            "attendees": [
+                {"email": "ann@gmail.com", "displayName": "Ann Smith", "responseStatus": "accepted"}
+            ],
+        }
+    ],
+}
+
+
+def test_scrub_calendar_events() -> None:
+    out = rf.scrub(CAL_SAMPLE)
+    text = dumps(out)
+    for secret in ("Ann", "Secret", "gmail", "7k3q9", "3181161", "google.com", "Sydney", "cake"):
+        assert secret not in text, secret
+    (ev,) = out["items"]
+    assert ev["id"] == "fakeevent1" and ev["recurringEventId"] == "fakeevent2"
+    assert ev["etag"] == '"FAKEetag1"' and out["nextPageToken"] == "FAKEpagetoken1"
+    assert (ev["kind"], ev["status"], ev["transparency"]) == (
+        "calendar#event",
+        "confirmed",
+        "transparent",
+    )
+    assert ev["eventType"] != "weirdFutureType"
+    assert ev["summary"] == "Subject 1" and ev["location"] == "Location 1"
+    assert ev["description"].startswith("<html>")
+    assert ev["hangoutLink"] == "https://example.com/meet/1"
+    assert ev["attendees"][0] == {
+        "email": "user1@example.com",
+        "displayName": "Person 1",
+        "responseStatus": "accepted",
+    }
+    assert ev["start"]["timeZone"] == "UTC"
+    assert rf.find_personal_data(out) == []
+    assert rf.scrub(out) == out
+
+
+def test_graph_payloads_not_treated_as_google() -> None:
+    assert rf.scrub(SAMPLE)["value"][0]["id"].startswith("FAKEId")
+
+
+@pytest.mark.parametrize(
+    ("payload", "kind"),
+    [
+        ({"id": "18c2a3b4c5d6e7f8"}, "gmail-id"),
+        ({"k": "see 0123456789abcdef"}, "gmail-id"),
+        ({"body": {"data": _b64u("Hello Bob, secret plans")}}, "body-data"),
+        ({"body": {"data": "@@not-base64@@"}}, "body-data"),
+        ({"k": "https://gmail.googleapis.com/gmail/v1/users/ann@x.io/messages"}, "google-path"),
+        ({"k": "https://meet.google.com/abc-defg-hij"}, "google-path"),
+        (
+            {"k": "https://www.googleapis.com/calendar/v3/calendars/ann.secret/events"},
+            "google-path",
+        ),
+        ({"k": "https://www.google.com/calendar/event?eid=x"}, "url-host"),
+        ({"k": "https://mail.google.com/mail/u/0"}, "url-host"),
+    ],
+)
+def test_guard_flags_google_shapes(payload: Any, kind: str) -> None:
+    assert kind in rf.find_personal_data(payload)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"id": "f000000000000001", "threadId": "f000000000000123"},
+        {"body": {"data": _b64u("Lorem ipsum dolor sit amet 3.")}},
+        {"body": {"data": _b64u("<html><body><p>Lorem ipsum dolor sit amet 4.</p></body></html>")}},
+        {"k": "https://gmail.googleapis.com/gmail/v1/users/me/messages/f000000000000001/modify"},
+        {"k": "https://gmail.googleapis.com/gmail/v1/users/me/labels/Label_1"},
+        {"k": "https://www.googleapis.com/calendar/v3/calendars/primary/events/fakeevent1"},
+        {"k": "https://oauth2.googleapis.com/token"},
+        {"k": "https://accounts.google.com/o/oauth2/v2/auth"},
+        {"labelIds": ["INBOX", "UNREAD", "CATEGORY_UPDATES", "Label_2"]},
+        {"messagesTotal": 120, "messagesUnread": 7, "resultSizeEstimate": 2},
+    ],
+)
+def test_guard_allows_google_fakes(payload: Any) -> None:
+    assert rf.find_personal_data(payload) == []
+
+
+def test_google_numbers_kept() -> None:
+    out = rf.scrub({"messagesTotal": 5, "messagesUnread": 2, "threadsTotal": 4, "historyId": "7"})
+    assert out == {"messagesTotal": 5, "messagesUnread": 2, "threadsTotal": 4, "historyId": "0"}
+
+
+def test_google_fixture_tree_present() -> None:
+    names = {
+        p.relative_to(FIXTURES / "google").as_posix() for p in (FIXTURES / "google").rglob("*.json")
+    }
+    assert {
+        "gmail/labels.json",
+        "gmail/label_inbox.json",
+        "gmail/messages_list.json",
+        "gmail/message_metadata.json",
+        "gmail/message_full.json",
+        "gmail/profile.json",
+        "calendar/events_page.json",
+        "calendar/event_detail.json",
+    } <= names

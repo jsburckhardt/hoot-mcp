@@ -530,4 +530,4 @@ def _make_tools(graph: GraphClient, account: str | None = None) -> list[ToolSpec
 def mail_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
     """Factory for ``mail.read``. Raises ``TypeError`` unless given ``ToolDeps``."""
     tool_deps = require_deps(deps)
-    return _make_tools(tool_deps.graph, tool_deps.config.account)
+    return _make_tools(tool_deps.require_graph(), tool_deps.config.account)

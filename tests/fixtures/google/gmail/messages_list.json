@@ -1,0 +1,14 @@
+{
+  "messages": [
+    {
+      "id": "f000000000000001",
+      "threadId": "f000000000000001"
+    },
+    {
+      "id": "f000000000000002",
+      "threadId": "f000000000000003"
+    }
+  ],
+  "nextPageToken": "FAKEpagetoken1",
+  "resultSizeEstimate": 2
+}

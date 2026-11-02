@@ -3,27 +3,37 @@
 ``CAPABILITIES`` maps capability -> flag, required scopes, read/write kind and
 tool factories. Mail (#8) and calendar (#9) add their factories here; the
 opt-in ``mail.mark`` write (#40, ADR-20261029-mail-mark) adds ``mark_read``.
+Scopes and factories are keyed by provider (ADR-20261102-google-provider): a
+server registers only its own provider's tools; the gating rules are identical.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from hoot.config import (
-    ALWAYS_SCOPES,
+    CALENDAR_EVENTS_READONLY,
     CAP_CALENDAR_READ,
     CAP_CALENDAR_WRITE,
     CAP_MAIL_MARK,
     CAP_MAIL_READ,
     CAPABILITY_SCOPES,
+    GMAIL_MODIFY,
+    GMAIL_READONLY,
+    PROVIDER_GOOGLE,
+    PROVIDER_MICROSOFT,
     Config,
+    capability_scopes,
     enabled_capabilities,
 )
 from hoot.tools.base import Kind, ToolFactory
 from hoot.tools.calendar import calendar_tools
+from hoot.tools.gcal import gcal_tools
+from hoot.tools.gmail import gmail_tools
+from hoot.tools.gmail_mark import gmail_mark_tools
 from hoot.tools.mail import mail_tools
 from hoot.tools.mail_mark import mail_mark_tools
 
@@ -35,14 +45,36 @@ OIDC_SCOPES = frozenset({"openid", "profile", "email", "offline_access"})
 _SCOPE_PREFIXES = ("https://graph.microsoft.com/", "00000003-0000-0000-c000-000000000000/")
 
 
+_REVOKE_URLS: Mapping[str, str] = MappingProxyType(
+    {
+        PROVIDER_MICROSOFT: "https://account.live.com/consent/Manage",
+        PROVIDER_GOOGLE: "https://myaccount.google.com/permissions",
+    }
+)
+
+
+def _per_provider[T](microsoft: T, google: T) -> Mapping[str, T]:
+    return MappingProxyType({PROVIDER_MICROSOFT: microsoft, PROVIDER_GOOGLE: google})
+
+
 @dataclass(frozen=True, slots=True)
 class Capability:
     name: str
     kind: Kind
-    scopes: frozenset[str]
+    scopes: Mapping[str, frozenset[str]]
+    """Required scopes per provider; a provider without an entry cannot enable it."""
     config_attr: str | None = None
     """``Config`` attribute holding the parsed opt-in flag (write capabilities only)."""
-    factories: tuple[ToolFactory, ...] = field(default=())
+    factories: Mapping[str, Sequence[ToolFactory]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    """Tool factories per provider (``microsoft`` / ``google``)."""
+
+    def scopes_for(self, provider: str) -> frozenset[str] | None:
+        return self.scopes.get(provider)
+
+    def factories_for(self, provider: str) -> Sequence[ToolFactory]:
+        return self.factories.get(provider, ())
 
     @property
     def flag(self) -> str | None:
@@ -58,34 +90,47 @@ CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
         CAP_MAIL_READ: Capability(
             CAP_MAIL_READ,
             Kind.READ,
-            frozenset({CAPABILITY_SCOPES[CAP_MAIL_READ]}),
-            factories=(mail_tools,),
+            _per_provider(
+                frozenset({CAPABILITY_SCOPES[CAP_MAIL_READ]}), frozenset({GMAIL_READONLY})
+            ),
+            factories=_per_provider((mail_tools,), (gmail_tools,)),
         ),
         CAP_CALENDAR_READ: Capability(
             CAP_CALENDAR_READ,
             Kind.READ,
-            frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]}),
-            factories=(calendar_tools,),
+            _per_provider(
+                frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_READ]}),
+                frozenset({CALENDAR_EVENTS_READONLY}),
+            ),
+            factories=_per_provider((calendar_tools,), (gcal_tools,)),
         ),
         CAP_CALENDAR_WRITE: Capability(
             CAP_CALENDAR_WRITE,
             Kind.WRITE,
-            frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_WRITE]}),
+            MappingProxyType(
+                {PROVIDER_MICROSOFT: frozenset({CAPABILITY_SCOPES[CAP_CALENDAR_WRITE]})}
+            ),
             config_attr="allow_calendar_write",
         ),
         CAP_MAIL_MARK: Capability(
             CAP_MAIL_MARK,
             Kind.WRITE,
-            frozenset({CAPABILITY_SCOPES[CAP_MAIL_MARK]}),
+            _per_provider(frozenset({CAPABILITY_SCOPES[CAP_MAIL_MARK]}), frozenset({GMAIL_MODIFY})),
             config_attr="allow_mail_mark",
-            factories=(mail_mark_tools,),
+            factories=_per_provider((mail_mark_tools,), (gmail_mark_tools,)),
         ),
     }
 )
 
 
-def scope_key(scope: str) -> str:
-    """Normalise a Graph scope: strip, lower-case, drop resource prefixes."""
+def scope_key(scope: str, provider: str = PROVIDER_MICROSOFT) -> str:
+    """Normalise a scope for comparison.
+
+    Microsoft: strip, lower-case, drop Graph resource prefixes. Google: strip only
+    (scope URLs are compared exactly, ADR-20261102-google-provider).
+    """
+    if provider == PROVIDER_GOOGLE:
+        return scope.strip()
     key = scope.strip().lower()
     for prefix in _SCOPE_PREFIXES:
         key = key.removeprefix(prefix)
@@ -95,29 +140,36 @@ def scope_key(scope: str) -> str:
 def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[Capability]:
     """Capabilities whose tools must be registered, in table order.
 
-    Read: always (``Mail.ReadWrite`` covers mail reads, so a mark-consented account
-    still gets them). Write: iff enabled (``enabled_capabilities``) AND flag true AND
-    required scopes granted AND granted scopes do not exceed enabled scopes. A
-    flagged write whose scope is not granted logs one WARNING naming the re-consent
-    command (account name only, never an address).
+    Read: always (``Mail.ReadWrite``/``gmail.modify`` cover mail reads, so a
+    mark-consented account still gets them). Write: iff enabled
+    (``enabled_capabilities``) AND flag true AND the provider defines its scopes AND
+    they are granted AND granted scopes do not exceed
+    ``capability_scopes(enabled, provider)``. A flagged write whose scope is not
+    granted logs one WARNING naming the re-consent command (account name only,
+    never an address).
     """
+    provider = config.provider
     enabled = enabled_capabilities(config)
-    granted = {scope_key(s) for s in granted_scopes} - OIDC_SCOPES
-    allowed = {scope_key(s) for s in ALWAYS_SCOPES}
-    for cap in CAPABILITIES.values():
-        if cap.name in enabled:
-            allowed |= {scope_key(s) for s in cap.scopes}
+    granted = {scope_key(s, provider) for s in granted_scopes}
+    if provider != PROVIDER_GOOGLE:
+        granted -= OIDC_SCOPES  # MSAL adds these on its own; Google gets none requested
+    allowed = {scope_key(s, provider) for s in capability_scopes(enabled, provider)}
     over_scoped = not granted <= allowed
+    login_cmd = "hoot login"
+    if provider == PROVIDER_GOOGLE:
+        login_cmd += f" --provider {PROVIDER_GOOGLE}"
+    if config.account:
+        login_cmd += f" --account {config.account}"
 
     selected: list[Capability] = []
     for cap in CAPABILITIES.values():
         if cap.kind is Kind.READ:
             selected.append(cap)
             continue
-        if not (cap.name in enabled and cap.flag_on(config)):
+        scopes = cap.scopes_for(provider)
+        if scopes is None or not (cap.name in enabled and cap.flag_on(config)):
             continue
-        if not {scope_key(s) for s in cap.scopes} <= granted:
-            login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
+        if not {scope_key(s, provider) for s in scopes} <= granted:
             _log.warning(
                 "%s is set but its scope is not granted; tools not registered. "
                 "Re-consent with `%s` (flag set).",
@@ -129,8 +181,9 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
             _log.warning(
                 "%s is set and its scope is granted, but granted scopes exceed the enabled "
                 "capabilities; write tools not registered. Revoke consent at "
-                "https://account.live.com/consent/Manage and log in again.",
+                "%s and log in again.",
                 cap.flag,
+                _REVOKE_URLS.get(provider, _REVOKE_URLS[PROVIDER_MICROSOFT]),
             )
             continue
         selected.append(cap)

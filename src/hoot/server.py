@@ -93,7 +93,7 @@ def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps) -> 
     _redact_root_handlers()
     names: set[str] = set()
     for cap in registry.select_capabilities(config, granted_scopes):
-        for factory in cap.factories:
+        for factory in cap.factories_for(config.provider):
             for spec in factory(deps):
                 _check_spec(spec, cap, names)
                 names.add(spec.name)
@@ -114,7 +114,8 @@ def build_server(config: Config, granted_scopes: frozenset[str], deps: Deps) -> 
 async def run_stdio(config: Config, granted_scopes: frozenset[str], deps: ToolDeps) -> None:
     """Configure stderr logging, then serve MCP over stdio until EOF.
 
-    Owns the lifecycle of ``deps``: its Graph client is closed on exit (also on error).
+    Owns the lifecycle of ``deps``: its API client (Graph or Google, by
+    ``HOOT_PROVIDER``) is closed on exit (also on error).
     The server is bound to ``config.account`` (``HOOT_ACCOUNT``; None = the unnamed
     legacy entry) for its whole life: tokens are read only from that keyring entry,
     tools take no account argument, and there is no fallback to another account.
