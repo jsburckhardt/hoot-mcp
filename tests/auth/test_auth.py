@@ -485,6 +485,15 @@ def test_granted_scopes_from_cached_result(config: Config, mem_keyring: MemoryKe
     assert granted_scopes(config) == frozenset({"Mail.Read", "Calendars.Read", "openid"})
 
 
+def test_granted_scopes_survive_expired_access_token(
+    config: Config, mem_keyring: MemoryKeyring
+) -> None:
+    # MSAL's search hides expired access tokens; consent is still recorded (#48).
+    signed_in(mem_keyring, scope="Mail.ReadWrite Calendars.Read openid", expires_in=-60)
+    assert granted_scopes(config) == frozenset({"Mail.ReadWrite", "Calendars.Read", "openid"})
+    assert status(config).granted_scopes == granted_scopes(config)
+
+
 def test_granted_scopes_newest_entry_of_selected_account_only(
     config: Config, mem_keyring: MemoryKeyring
 ) -> None:

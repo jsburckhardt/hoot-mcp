@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-11-02
+
+### Fixed
+- Microsoft accounts: granted scopes were read only from unexpired cached access tokens (MSAL hides expired ones), so about an hour after sign-in `mark_read` was not registered, `hoot status` showed no scopes and silent refresh dropped `Mail.ReadWrite` (#48).
+
 ## [0.4.0] - 2026-11-02
 
 ### Added
