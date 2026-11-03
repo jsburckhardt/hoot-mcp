@@ -396,6 +396,12 @@ SECRET_ISH = "zz-not-echoed-value"  # noqa: S105 - marker, not a secret
         ",".join(f"c{i}" for i in range(11)),
         "x" * 255,
         "café",
+        f"primary={SECRET_ISH}",
+        f"{SECRET_ISH},primary=x",
+        f"x={SECRET_ISH},y=x",
+        f"ab={SECRET_ISH},ab",
+        f"ab,ab={SECRET_ISH}",
+        "ab=ab",
     ],
 )
 def test_google_calendars_rejected_without_echo(value: str) -> None:

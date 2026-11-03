@@ -623,7 +623,16 @@ class GoogleClient:
                     return exc
 
         async def run() -> list[tuple[list[dict[str, Any]], bool] | GraphError]:
-            return list(await asyncio.gather(*(one(url) for url in urls)))
+            # GraphErrors are values; anything else (a bug, a non-Graph failure) cancels
+            # the sibling requests and is re-raised as-is (not wrapped in a group).
+            tasks = [asyncio.ensure_future(one(url)) for url in urls]
+            try:
+                return list(await asyncio.gather(*tasks))
+            except BaseException:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
         return await self._deadlined(run())
 

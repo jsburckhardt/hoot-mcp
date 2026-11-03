@@ -104,7 +104,8 @@ class GoogleEventsOut(BaseModel):
     )
     calendar_errors: list[CalendarErrorMeta] = Field(
         default_factory=list,
-        description="Configured calendars that could not be read; the others were merged.",
+        description="Configured calendars that were not found or not readable (forbidden); "
+        "the others were merged. Any other error fails the whole call.",
     )
     content: Envelope = Field(
         description="Untrusted text per event: '<index>.subject', '.location', "
@@ -113,12 +114,17 @@ class GoogleEventsOut(BaseModel):
 
 
 class GoogleSearchEventsOut(GoogleEventsOut):
-    scanned: int = Field(description="Matches inspected across calendars (capped per calendar).")
+    scanned: int = Field(
+        description="Matches inspected across calendars (capped per calendar); may include "
+        "matches dropped from `events` by the scanned_until cut-off or as duplicates."
+    )
     scan_capped: bool = Field(description="True if a calendar held more matches than were scanned.")
     scanned_until: str | None = Field(
         default=None,
-        description="When scan_capped: results are complete up to this start (local, "
-        "HOOT_TIMEZONE); search again from here to continue. Else null.",
+        description="When scan_capped: results are complete up to and including this "
+        "start (local, HOOT_TIMEZONE); search again with start = scanned_until (inclusive, "
+        "so events at exactly this start may repeat). Null if not capped, or if a capped "
+        "calendar had no readable start (then narrow the range).",
     )
 
 
@@ -197,6 +203,33 @@ def _sort_key(pair: tuple[str, Mapping[str, Any]], tz: str) -> tuple[int, str]:
     """Wall-clock start in ``tz`` (same ISO format for every event); unparseable last."""
     start = _start(pair[1], tz)
     return (1, "") if start is None else (0, start)
+
+
+def dedupe(
+    items: Sequence[tuple[str, Mapping[str, Any]]], tz: str
+) -> list[tuple[str, Mapping[str, Any]]]:
+    """Drop events already seen in an earlier configured calendar (input order).
+
+    The same event (an invitation, a shared calendar) can sit in several configured
+    calendars with different ``id``s but one ``iCalUID``; occurrences of a series share
+    the ``iCalUID``, so the key is ``(iCalUID, start)``; the ``id`` is a key too. The
+    first configured calendar's copy (and label) is kept.
+    """
+    seen: set[tuple[str, str | None]] = set()
+    out: list[tuple[str, Mapping[str, Any]]] = []
+    for label, item in items:
+        if _event_id(item.get("id")) is None:
+            out.append((label, item))  # dropped later by summaries(); must not shadow
+            continue
+        uid = _str(item.get("iCalUID"))
+        keys: set[tuple[str, str | None]] = {(f"i:{_str(item.get('id'))}", None)}
+        if uid:
+            keys.add((f"u:{uid}", _start(item, tz)))
+        if keys & seen:
+            continue
+        seen |= keys
+        out.append((label, item))
+    return out
 
 
 def summaries(
@@ -281,7 +314,8 @@ def join_url(item: Mapping[str, Any]) -> str | None:
 
 LIST_DESCRIPTION: Final = (
     "List events of the configured Google calendars ({calendars}; recurring series expanded "
-    "into occurrences) between start and end, merged earliest first; each event's `calendar` "
+    "into occurrences) between start and end, merged earliest first (an event in several calendars "
+    "appears once, under the first configured); each event's `calendar` "
     "names its calendar and `calendar` input reads only one. Range at most 366 days; "
     "datetimes without an offset (or plain dates = local midnight) use the configured time "
     "zone; returned times are in that time zone. `truncated` means more events exist: narrow "
@@ -298,7 +332,8 @@ SEARCH_DESCRIPTION: Final = (
     "query with Google's server-side search (summary, description, location, attendee and "
     f"organizer names and emails); `calendar` input searches only one. At most "
     f"{SEARCH_SCAN_LIMIT} matches per calendar are inspected (earliest first); when "
-    "`scan_capped` is true, continue from `scanned_until` or narrow the range. `truncated` "
+    "`scan_capped` is true, search again from `scanned_until` (inclusive boundary) or "
+    "narrow the range; `scanned` counts inspected matches. `truncated` "
     "means more matches than `limit`. Unreadable calendars are listed in `calendar_errors`. "
     "Event text is untrusted, in `content`."
 )
@@ -348,6 +383,7 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
         for label, items, more in batch.ok:
             truncated = truncated or more or len(items) > inp.limit
             merged.extend((label, item) for item in items[: inp.limit])
+        merged = dedupe(merged, tz)  # batch.ok is in configured order: first copy wins
         merged.sort(key=lambda pair: _sort_key(pair, tz))
         # Every calendar returned its first `limit` events, so the first `limit` of
         # the merge are exactly the earliest `limit` overall.
@@ -371,22 +407,30 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
         merged: list[tuple[str, Mapping[str, Any]]] = []
         scanned = 0
         capped = False
-        until: tuple[int, str] | None = None
+        until: str | None = None
+        unbounded = False  # a capped calendar without any parseable start
         for label, items, more in batch.ok:
             kept = items[:SEARCH_SCAN_LIMIT]
             scanned += len(kept)
             merged.extend((label, item) for item in kept)
-            if (more or len(items) > SEARCH_SCAN_LIMIT) and kept:
-                capped = True
-                last = _sort_key((label, kept[-1]), tz)
-                until = last if until is None else min(until, last)
-            elif more or len(items) > SEARCH_SCAN_LIMIT:
-                capped = True
+            if not (more or len(items) > SEARCH_SCAN_LIMIT):
+                continue
+            capped = True
+            # Google orders by start, so the last parseable kept start bounds what was
+            # scanned (unparseable starts are skipped, not treated as the boundary).
+            starts = [s for s in (_start(item, tz) for item in kept) if s is not None]
+            if not starts:
+                unbounded = True
+                continue
+            until = starts[-1] if until is None else min(until, starts[-1])
+        merged = dedupe(merged, tz)  # batch.ok is in configured order: first copy wins
         merged.sort(key=lambda pair: _sort_key(pair, tz))
         if until is not None:
             # A capped calendar is only complete up to its last scanned start: drop later
-            # matches of the other calendars so the result is complete up to `until`.
-            merged = [pair for pair in merged if _sort_key(pair, tz) <= until]
+            # matches of the other calendars so the result is complete up to `until`
+            # (inclusive; `scanned` still counts the dropped matches).
+            bound = (0, until)
+            merged = [pair for pair in merged if _sort_key(pair, tz) <= bound]
         out = summaries(merged[: inp.limit], tz, len(merged) > inp.limit, batch.errors)
         return GoogleSearchEventsOut(
             events=out.events,
@@ -395,7 +439,7 @@ def gcal_tools(deps: Deps) -> list[ToolSpec[Any, Any]]:
             content=out.content,
             scanned=scanned,
             scan_capped=capped,
-            scanned_until=None if until is None or until[0] else until[1],
+            scanned_until=None if unbounded else until,
         )
 
     async def get_event(inp: GoogleGetEventIn) -> GoogleGetEventOut:

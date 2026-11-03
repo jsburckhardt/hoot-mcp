@@ -374,3 +374,54 @@ def test_descriptions_list_configured_labels() -> None:
     specs = tools(FakeGoogleClient(), MULTI)
     assert "primary, family, holidays" in specs["list_events"].description
     assert "primary, family, holidays" in specs["search_events"].description
+
+
+@pytest.mark.anyio
+async def test_search_capped_unparseable_last_start_uses_last_parseable() -> None:
+    capped = [ev("f0", "2026-02-10T01:00:00Z"), ev("f1", "2026-02-10T02:00:00Z"), ev("fx", "bad")]
+    client = FakeGoogleClient(
+        calendars={
+            "primary": ([ev("p1", "2026-02-10T03:00:00Z")], False),
+            FAMILY: (capped, True),
+            HOLIDAYS: ([], False),
+        }
+    )
+    out = await mcall(client, "search_events", **RANGE, query="x")
+    assert out.scan_capped is True and out.scanned == 4
+    assert out.scanned_until == "2026-02-10T02:00:00"
+    assert [e.id for e in out.events] == ["f0", "f1"]  # p1 after the cut
+
+
+@pytest.mark.anyio
+async def test_search_capped_without_any_parseable_start_flags_null_until() -> None:
+    client = FakeGoogleClient(
+        calendars={
+            "primary": ([ev("p1", "2026-02-10T03:00:00Z")], False),
+            FAMILY: ([ev("fx", "bad")], True),
+            HOLIDAYS: ([], False),
+        }
+    )
+    out = await mcall(client, "search_events", **RANGE, query="x")
+    assert out.scan_capped is True and out.scanned_until is None
+    assert [e.id for e in out.events] == ["p1", "fx"]
+
+
+@pytest.mark.anyio
+async def test_events_in_several_calendars_deduped_first_configured_wins() -> None:
+    shared_p = {**ev("pcopy", "2026-02-10T09:00:00Z"), "iCalUID": "uid1@example.com"}
+    shared_f = {**ev("fcopy", "2026-02-10T09:00:00Z"), "iCalUID": "uid1@example.com"}
+    # same series (iCalUID), other occurrence: kept
+    other_occ = {**ev("focc", "2026-02-11T09:00:00Z"), "iCalUID": "uid1@example.com"}
+    client = FakeGoogleClient(
+        calendars={
+            "primary": ([shared_p], False),
+            FAMILY: ([shared_f, other_occ], False),
+            HOLIDAYS: ([ev("pcopy", "2026-02-10T09:00:00Z")], False),  # no uid: by id
+        }
+    )
+    for name, extra in (("list_events", {}), ("search_events", {"query": "x"})):
+        out = await mcall(client, name, **RANGE, **extra)
+        assert [(e.id, e.calendar) for e in out.events] == [
+            ("pcopy", "primary"),
+            ("focc", "family"),
+        ]

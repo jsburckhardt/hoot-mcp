@@ -84,6 +84,8 @@ _TIMEOUT_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 # Google calendar ids (ADR-20261102-google-provider, Amendments #55): letters, digits
 # and ``@ . # _ - +``, starting with a letter or digit (so never ``.``/``..``); no
 # ``/``, ``?``, ``%``, ``=``, ``,`` or whitespace. Percent-encoded once in URL paths.
+# Unanchored on purpose: use ONLY with ``fullmatch`` (``match``/``search`` would accept
+# a valid prefix followed by anything).
 CALENDAR_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@.#_+\-]{0,253}")
 CALENDAR_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DEFAULT_CALENDAR_ID = "primary"
@@ -195,7 +197,8 @@ def parse_calendars(value: str) -> tuple[CalendarRef, ...]:
     """Parse ``HOOT_GOOGLE_CALENDARS``: comma-separated ``id`` or ``alias=id`` entries.
 
     At most :data:`MAX_CALENDARS`; aliases and ids must all be distinct (an alias may
-    not equal any id). Errors name the variable and entry position, never a value.
+    not equal any id, its own included, and may not be ``primary``). Errors name the
+    variable and entry position, never a value.
     """
     entries = value.split(",")
     if len(entries) > MAX_CALENDARS:
@@ -211,6 +214,11 @@ def parse_calendars(value: str) -> tuple[CalendarRef, ...]:
                 raise ConfigError(
                     f"{ENV_GOOGLE_CALENDARS} entry {pos}: alias must be 1-32 characters of "
                     "a-z, 0-9 and '-', starting with a letter or digit"
+                )
+            if alias == DEFAULT_CALENDAR_ID:
+                # 'primary' is a calendar id; as an alias it would shadow the real one.
+                raise ConfigError(
+                    f"{ENV_GOOGLE_CALENDARS} entry {pos}: alias may not be '{DEFAULT_CALENDAR_ID}'"
                 )
         if CALENDAR_ID_RE.fullmatch(entry) is None:
             raise ConfigError(

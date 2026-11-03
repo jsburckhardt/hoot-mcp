@@ -704,3 +704,33 @@ def test_list_events_many_one_overall_deadline() -> None:
             assert e.value.code == "timeout"
 
     run(go())
+
+
+def test_list_events_many_unexpected_error_cancels_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cancelled: list[str] = []
+
+    async def fake_run(url: str, base: Any, pages: Any) -> Any:
+        if "holiday" in url:
+            raise RuntimeError("boom")
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append(url)
+            raise
+        return [], False
+
+    async def go() -> None:
+        client = GoogleClient(
+            token,
+            transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json={})),
+            calendar_ids=["primary", HOLIDAY],
+        )
+        monkeypatch.setattr(client, "_list_events_run", fake_run)
+        async with client:
+            with pytest.raises(RuntimeError, match="boom"):
+                await client.list_events_many(["primary", HOLIDAY], **_events_kw())
+
+    run(go())
+    assert len(cancelled) == 1 and "primary" in cancelled[0]

@@ -367,8 +367,10 @@ lists your calendars itself (no `calendarList` scope), so only the ids you confi
 The value is a comma-separated list of up to 10 entries, each `id` or `alias=id`. Aliases are 1–32
 characters of `a-z`, `0-9` and `-` (starting with a letter or digit) and are what the agent sees;
 without an alias the agent sees the id. Ids may contain letters, digits and `@ . # _ - +` (no spaces,
-`/`, `?` or `%`). Aliases and ids must be unique. Invalid values stop hoot with an error that names the
-variable and entry number, never the value.
+`/`, `?` or `%`). Aliases and ids must be unique (an alias may not equal any id) and `primary` cannot
+be an alias. Invalid values stop hoot with an error that names the variable and entry number, never
+the value. Calendar ids are often email addresses and, without an alias, appear in tool descriptions,
+outputs and errors — prefer aliases.
 
 ```sh
 # primary only (default)
@@ -382,9 +384,20 @@ Leave `primary` out to stop reading it. The variable is ignored (with a warning)
 `list_events` and `search_events` query every configured calendar concurrently and merge the results by
 start time (`limit` applies to the merged list; at most 100 search matches are inspected per calendar).
 Each event has `calendar` (the alias, else the id); pass `calendar` (alias or id) to read only one.
-`get_event` takes the event's `calendar` too (default `primary` if configured, else the first entry). A
-calendar that does not exist or that you cannot read is reported in `calendar_errors` while the other
-calendars still answer; the call fails only if every calendar fails.
+`get_event` takes the event's `calendar` too (default `primary` if configured, else the first entry).
+An event present in several configured calendars (same `iCalUID` and start, or same id) is returned once,
+under the first configured calendar.
+
+Only a calendar that does not exist (`not_found`) or that you cannot read (`forbidden`) is reported in
+`calendar_errors` while the other calendars still answer. Any other error (sign-in/auth, timeout,
+throttling, server error) fails the whole call, and if every calendar fails the call fails with the
+first calendar's error.
+
+`search_events`: `scanned` counts the matches inspected (it may include matches dropped from `events`
+by the cut-off below or as duplicates). When a calendar holds more than 100 matches, `scan_capped` is
+true and `scanned_until` is the last inspected start (an inclusive boundary): results are complete up to
+and including it, so search again with `start` = `scanned_until` (events at exactly that start may
+repeat). `scanned_until` is null when a capped calendar returned no readable start — narrow the range.
 
 **Hermes Agent** — add the variable to the Google server's `env` (YAML: quote the value, `#` would start a comment):
 
