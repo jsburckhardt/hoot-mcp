@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/devcontainers/base:ubuntu@sha256:91eff046d5c12318fc98e59258982b87ba896c467427ed8b5dab5a02107a5db7
+FROM mcr.microsoft.com/devcontainers/base:ubuntu@sha256:b1e3b08610ae0b2599f57c3a492eebc93d1d26dbaefb4a0bad0caa7149e4ec95
 
 # Opt-in dev keyring (ADR devcontainer-only-execution, amendment #29): installed but never started
 # unless `just dev-keyring` / `just live` is run. Isolated from the host keyring.
