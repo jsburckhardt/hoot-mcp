@@ -27,7 +27,7 @@ See the [threat model](docs/threat-model.md) for what this does and does not pro
 
 ## Status
 
-**v0.4.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup);
+**v0.5.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup) (with [several Google calendars](#google-calendars));
 [multiple named accounts](#multiple-accounts); opt-in [`mark_read`](#marking-mail-as-read-opt-in) per account. Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
 
@@ -44,7 +44,8 @@ Calendar write (v2) is designed but not implemented; its flag is accepted and ha
 | `search_events` | Find events by text within a date range | `Calendars.Read` | `calendar.events.readonly` |
 | `mark_read` (opt-in) | Mark up to 50 messages read/unread | `Mail.ReadWrite` | `gmail.modify` |
 
-Google scopes are `https://www.googleapis.com/auth/…`; Google covers the primary calendar only.
+Google scopes are `https://www.googleapis.com/auth/…`; Google reads the primary calendar plus any
+[calendars you configure](#google-calendars) (`HOOT_GOOGLE_CALENDARS`); Microsoft reads the default calendar.
 
 Limits: mail tools return at most 50 messages per call; events and folders at most 100 per call; date ranges up to 366 days, bodies capped at 20 000 characters
 and other text fields at 1 000 characters (with an explicit truncation marker).
@@ -81,7 +82,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 hash-enforced dependencies:
 
 ```sh
-gh release download v0.4.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.5.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c SHA256SUMS)
 uv venv ~/.local/share/hoot-mcp/venv --python 3.12
 VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
@@ -351,6 +352,60 @@ only if you really need it, and add `gmail.modify` to the consent screen's Data 
 HOOT_ALLOW_MAIL_MARK=true hoot login --provider google --account gmail
 ```
 
+### Google calendars
+
+By default hoot reads only your **primary** Google calendar. To also read other calendars you can see
+(shared, family, subscribed holidays, …), list them in `HOOT_GOOGLE_CALENDARS`. No extra permission is
+needed: `calendar.events.readonly` already covers every calendar your account can read; hoot never
+lists your calendars itself (no `calendarList` scope), so only the ids you configure are reachable.
+
+**Find a calendar ID:** open [Google Calendar](https://calendar.google.com) → ⚙ **Settings** → under
+"Settings for my calendars" (or "other calendars") click the calendar → **Integrate calendar** →
+**Calendar ID**. It looks like `abc123…@group.calendar.google.com`; public holiday calendars look like
+`en.australian#holiday@group.v.calendar.google.com`. Your own primary calendar is `primary`.
+
+The value is a comma-separated list of up to 10 entries, each `id` or `alias=id`. Aliases are 1–32
+characters of `a-z`, `0-9` and `-` (starting with a letter or digit) and are what the agent sees;
+without an alias the agent sees the id. Ids may contain letters, digits and `@ . # _ - +` (no spaces,
+`/`, `?` or `%`). Aliases and ids must be unique. Invalid values stop hoot with an error that names the
+variable and entry number, never the value.
+
+```sh
+# primary only (default)
+export HOOT_GOOGLE_CALENDARS="primary"
+# primary + a family calendar + Australian public holidays, with short aliases
+export HOOT_GOOGLE_CALENDARS="primary,family=abc123@group.calendar.google.com,holidays=en.australian#holiday@group.v.calendar.google.com"
+```
+
+Leave `primary` out to stop reading it. The variable is ignored (with a warning) for Microsoft servers.
+
+`list_events` and `search_events` query every configured calendar concurrently and merge the results by
+start time (`limit` applies to the merged list; at most 100 search matches are inspected per calendar).
+Each event has `calendar` (the alias, else the id); pass `calendar` (alias or id) to read only one.
+`get_event` takes the event's `calendar` too (default `primary` if configured, else the first entry). A
+calendar that does not exist or that you cannot read is reported in `calendar_errors` while the other
+calendars still answer; the call fails only if every calendar fails.
+
+**Hermes Agent** — add the variable to the Google server's `env` (YAML: quote the value, `#` would start a comment):
+
+```yaml
+mcp_servers:
+  gmail:
+    command: "hoot"
+    args: ["serve"]
+    env:
+      HOOT_PROVIDER: "google"
+      HOOT_ACCOUNT: "gmail"
+      HOOT_GOOGLE_CLIENT_ID: "<id>.apps.googleusercontent.com"
+      HOOT_GOOGLE_CLIENT_SECRET: "<client secret>"
+      HOOT_GOOGLE_CALENDARS: "primary,family=abc123@group.calendar.google.com,holidays=en.australian#holiday@group.v.calendar.google.com"
+      HOOT_TIMEZONE: "Australia/Sydney"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/<your-uid>/bus"
+```
+
+Every extra calendar is more untrusted text reaching the agent (shared calendars can be written by
+others): add only calendars you need.
+
 ### Differences from Outlook
 
 - **Folders are Gmail labels.** `list_folders` lists labels (flat: `include_children` has no effect,
@@ -364,7 +419,8 @@ HOOT_ALLOW_MAIL_MARK=true hoot login --provider google --account gmail
   `in:spam`, `in:trash` or `in:anywhere` **do** reach them (read-only, like any other result).
   `search_events` uses Google Calendar's server-side search (summary,
   description, location, attendees), which matches more fields than the Outlook version.
-- **Calendar:** primary calendar only.
+- **Calendar:** the primary calendar by default; add shared, family or holiday calendars with
+  [`HOOT_GOOGLE_CALENDARS`](#google-calendars). Event outputs carry a `calendar` field (alias or id).
 - **`hoot logout` revokes** the grant at Google (Microsoft only deletes local tokens).
 
 ## Multiple accounts
@@ -446,10 +502,11 @@ the variable but never echoes its value.
 | `HOOT_KEYRING_TIMEOUT` | `5` | Seconds to wait for the keyring (0.5–60) |
 | `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
 | `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.4.0** (`hoot status` warns) |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.5.0** (`hoot status` warns) |
 | `HOOT_PROVIDER` | `microsoft` | `microsoft` or `google`: which account type `hoot serve` (and, without `--provider`, `login`/`status`/`logout`) uses |
 | `HOOT_GOOGLE_CLIENT_ID` | — (required for google) | Desktop-app OAuth client ID, `<number>-<id>.apps.googleusercontent.com` |
 | `HOOT_GOOGLE_CLIENT_SECRET` | — (required for google) | Its client secret; never echoed or logged |
+| `HOOT_GOOGLE_CALENDARS` | `primary` | Google only: comma-separated calendar `id` or `alias=id` entries (max 10) read by the calendar tools; see [Google calendars](#google-calendars) |
 
 Flags accept only `true` or `false` (case-insensitive); anything else is a configuration error.
 
@@ -458,7 +515,7 @@ Flags accept only `true` or `false` (case-insensitive); anything else is a confi
 | Capability | Enabled by | Microsoft scope | Google scope | Tools | Version |
 |---|---|---|---|---|---|
 | `mail.read` | always | `Mail.Read` | `gmail.readonly` | list_folders, list_messages, get_message, search_messages | v1 (Google v0.4.0) |
-| `calendar.read` | always | `Calendars.Read` | `calendar.events.readonly` | list_events, get_event, search_events | v1 (Google v0.4.0) |
+| `calendar.read` | always | `Calendars.Read` | `calendar.events.readonly` | list_events, get_event, search_events | v1 (Google v0.4.0; extra calendars v0.5.0) |
 | `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` **and** consented scope | `Mail.ReadWrite` (instead of `Mail.Read`) | `gmail.modify` (instead of `gmail.readonly`; **can send mail**) | mark_read | v0.3.0 (Google v0.4.0) |
 | `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` **and** consented `Calendars.ReadWrite` | `Calendars.ReadWrite` | — | create/update/delete event, respond to event | v2 (planned, Microsoft) |
 
@@ -582,7 +639,7 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 | `configuration error: HOOT_TIMEZONE …` | Not a valid IANA name | Use names like `America/New_York`, not `EST` or `+10:00` |
 | Event times look shifted | `HOOT_TIMEZONE` unset (defaults to `UTC`) | Set `HOOT_TIMEZONE` in the MCP client's `env` |
 | No `mark_read` tool | Flag missing in the server's `env`, or `Mail.ReadWrite` not granted (server log warns) | See [Marking mail as read](#marking-mail-as-read-opt-in); re-run `hoot login --account NAME` with the flag set, restart the client |
-| No calendar write tools | Expected in v0.4.0 | Calendar write is planned for v2 |
+| No calendar write tools | Expected in v0.5.0 | Calendar write is planned for v2 |
 | Google: "Access blocked" / `access_denied` / "Google hasn't verified this app" | App in *Testing* and your address is not a test user; or you clicked *Back to safety*; or the scopes are missing from Data access | Add yourself under **Audience → Test users** (or publish the app), then on the warning click **Advanced → Go to … (unsafe)**; check both APIs are enabled and the scopes are listed |
 | Google: `redirect_uri_mismatch` | The client is not a **Desktop app** (e.g. *Web application*) | Create a new client of type **Desktop app** and use its ID and secret |
 | Google: `auth_required` "… refresh token expired or revoked (apps in publishing status Testing expire after 7 days)" | `invalid_grant`: app in Testing (7-day expiry), access removed at myaccount.google.com, or password change | `hoot login --provider google --account NAME` again; publish the app to avoid weekly re-login |

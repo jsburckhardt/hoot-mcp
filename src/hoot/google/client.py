@@ -1,7 +1,8 @@
 """Async Gmail v1 + Google Calendar v3 HTTP client (CC-google-client).
 
 Only ``https://gmail.googleapis.com/gmail/v1/users/me/`` and
-``https://www.googleapis.com/calendar/v3/calendars/primary/events`` are ever contacted.
+``https://www.googleapis.com/calendar/v3/calendars/{id}/events`` for the configured
+calendar ids (``HOOT_GOOGLE_CALENDARS``, default ``primary``) are ever contacted.
 Every request passes :func:`check_google_request` in the transport; the only non-GET
 request it lets through is the Gmail ``modify`` POST that adds/removes ``UNREAD``.
 Errors map to fixed :class:`GraphError` codes; bodies, URLs and tokens are never
@@ -18,9 +19,11 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Final, Literal
+from urllib.parse import quote, unquote
 
 import httpx2
 
+from hoot.config import DEFAULT_CALENDAR_ID, MAX_CALENDARS
 from hoot.google import validation as v
 from hoot.graph.client import WriteGuardError
 from hoot.graph.errors import ErrorCode, GraphError
@@ -30,7 +33,15 @@ from hoot.graph.validation import validate_range
 GMAIL_HOST: Final = "gmail.googleapis.com"
 CALENDAR_HOST: Final = "www.googleapis.com"
 GMAIL_BASE_URL: Final = f"https://{GMAIL_HOST}/gmail/v1/users/me"
-EVENTS_URL: Final = f"https://{CALENDAR_HOST}/calendar/v3/calendars/primary/events"
+CALENDARS_URL: Final = f"https://{CALENDAR_HOST}/calendar/v3/calendars"
+EVENTS_URL: Final = f"{CALENDARS_URL}/primary/events"
+DEFAULT_CALENDARS: Final = frozenset({DEFAULT_CALENDAR_ID})
+
+
+def events_url(calendar_id: str) -> str:
+    """Events collection URL of a (validated) calendar id, percent-encoded exactly once."""
+    return f"{CALENDARS_URL}/{quote(v.calendar_id(calendar_id), safe='')}/events"
+
 
 DEFAULT_TIMEOUT_S: Final = 10.0
 DEFAULT_DEADLINE_S: Final = 60.0
@@ -73,53 +84,77 @@ _GET_ROUTES: Final[tuple[tuple[str, re.Pattern[str], frozenset[str]], ...]] = (
         re.compile(r"/gmail/v1/users/me/messages/[0-9a-f]{8,32}"),
         frozenset({"format", "metadataHeaders"}),
     ),
-    (
-        CALENDAR_HOST,
-        re.compile(r"/calendar/v3/calendars/primary/events"),
-        frozenset(
-            {
-                "singleEvents",
-                "orderBy",
-                "timeMin",
-                "timeMax",
-                "timeZone",
-                "maxResults",
-                "pageToken",
-                "q",
-            }
-        ),
-    ),
-    (
-        CALENDAR_HOST,
-        re.compile(r"/calendar/v3/calendars/primary/events/[A-Za-z0-9_]{1,1024}"),
-        frozenset({"timeZone"}),
-    ),
 )
+_EVENTS_LIST_KEYS: Final = frozenset(  # calendar routes: see _calendar_keys
+    {"singleEvents", "orderBy", "timeMin", "timeMax", "timeZone", "maxResults", "pageToken", "q"}
+)
+_EVENT_GET_KEYS: Final = frozenset({"timeZone"})
+_CALENDARS_PREFIX: Final = b"/calendar/v3/calendars/"
+# A once-encoded calendar id: unreserved characters or uppercase %XX escapes.
+_CAL_SEGMENT_RE: Final = re.compile(rb"(?:[A-Za-z0-9._\-]|%[0-9A-F]{2}){1,1024}")
+_EVENT_SEGMENT_RE: Final = re.compile(rb"[A-Za-z0-9_]{1,1024}")
 
 
-def _check_get(url: httpx2.URL) -> None:
+def _calendar_keys(raw_path: bytes, calendars: frozenset[str]) -> frozenset[str]:
+    """Allowed query keys for a ``/calendar/v3/calendars/{id}/events[/{eventId}]`` path.
+
+    The single ``{id}`` segment is decoded once and must be a configured calendar id
+    whose canonical encoding (``quote(id, safe='')``) is byte-identical to the segment,
+    so double-encoding, lowercase escapes, needless escapes and ``%2F`` never match.
+    """
+    parts = raw_path[len(_CALENDARS_PREFIX) :].split(b"/")
+    if len(parts) not in (2, 3) or parts[1] != b"events":
+        raise WriteGuardError
+    segment = parts[0]
+    if _CAL_SEGMENT_RE.fullmatch(segment) is None:
+        raise WriteGuardError
+    text = segment.decode("ascii")
+    try:
+        decoded = unquote(text, errors="strict")
+    except UnicodeDecodeError:
+        raise WriteGuardError from None
+    if decoded not in calendars or quote(decoded, safe="") != text:
+        raise WriteGuardError
+    if len(parts) == 2:
+        return _EVENTS_LIST_KEYS
+    if _EVENT_SEGMENT_RE.fullmatch(parts[2]) is None:
+        raise WriteGuardError
+    return _EVENT_GET_KEYS
+
+
+def _check_params(url: httpx2.URL, keys: frozenset[str]) -> None:
+    for key, value in url.params.multi_items():
+        if key not in keys:
+            raise WriteGuardError
+        if key != "q" and _Q_VALUE_RE.fullmatch(value) is None:
+            raise WriteGuardError
+
+
+def _check_get(url: httpx2.URL, calendars: frozenset[str]) -> None:
     if url.scheme != "https" or url.port is not None or url.userinfo or url.fragment:
         raise WriteGuardError
     raw_path = url.raw_path.split(b"?", 1)[0]
+    if url.host == CALENDAR_HOST and raw_path.startswith(_CALENDARS_PREFIX):
+        _check_params(url, _calendar_keys(raw_path, calendars))
+        return
     if b"%" in raw_path:
         raise WriteGuardError
     for host, path_re, keys in _GET_ROUTES:
         if url.host == host and path_re.fullmatch(url.path) is not None:
-            for key, value in url.params.multi_items():
-                if key not in keys:
-                    raise WriteGuardError
-                if key != "q" and _Q_VALUE_RE.fullmatch(value) is None:
-                    raise WriteGuardError
+            _check_params(url, keys)
             return
     raise WriteGuardError
 
 
-def check_google_request(method: str, url: str, body: bytes) -> None:
+def check_google_request(
+    method: str, url: str, body: bytes, calendars: frozenset[str] = DEFAULT_CALENDARS
+) -> None:
     """Production write guard: raise :class:`WriteGuardError` unless the request is allowed.
 
-    GET: only the fixed Gmail/Calendar routes with known query keys and no body.
-    The only other request: ``POST`` to ``MODIFY_URL_RE`` (no query/fragment) with body
-    byte-exactly ``MARK_READ_BODY`` or ``MARK_UNREAD_BODY``.
+    GET: only the fixed Gmail routes and ``calendars/{id}/events[/{eventId}]`` for an
+    ``id`` in ``calendars`` (the configured allowlist), with known query keys and no
+    body. The only other request: ``POST`` to ``MODIFY_URL_RE`` (no query/fragment)
+    with body byte-exactly ``MARK_READ_BODY`` or ``MARK_UNREAD_BODY``.
     """
     if method == "GET":
         if body:
@@ -128,7 +163,7 @@ def check_google_request(method: str, url: str, body: bytes) -> None:
             parsed = httpx2.URL(url)
         except (httpx2.InvalidURL, TypeError, ValueError):
             raise WriteGuardError from None
-        _check_get(parsed)
+        _check_get(parsed, calendars)
         return
     if method != "POST" or MODIFY_URL_RE.fullmatch(url) is None:
         raise WriteGuardError
@@ -139,13 +174,14 @@ def check_google_request(method: str, url: str, body: bytes) -> None:
 class _GoogleWriteGuard(httpx2.AsyncBaseTransport):
     """Wraps the real transport; every request passes :func:`check_google_request` first."""
 
-    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+    def __init__(self, inner: httpx2.AsyncBaseTransport, calendars: frozenset[str]) -> None:
         self._inner = inner
+        self._calendars = calendars
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         body = await request.aread()
         try:
-            check_google_request(request.method, str(request.url), body)
+            check_google_request(request.method, str(request.url), body, self._calendars)
         except WriteGuardError:
             _log.warning("google write guard blocked a %s request", request.method[:10])
             raise
@@ -223,15 +259,23 @@ class GoogleClient:
         sleep: Sleep = asyncio.sleep,
         timeout: float = DEFAULT_TIMEOUT_S,
         deadline: float = DEFAULT_DEADLINE_S,
+        calendar_ids: Sequence[str] = (DEFAULT_CALENDAR_ID,),
     ) -> None:
         if not deadline > 0:
             raise GraphError("invalid_input")
+        if isinstance(calendar_ids, str) or not 1 <= len(calendar_ids) <= MAX_CALENDARS:
+            raise GraphError("invalid_input")
+        ids = tuple(v.calendar_id(cid) for cid in calendar_ids)
+        if len(set(ids)) != len(ids):
+            raise GraphError("invalid_input")
+        self._calendars = frozenset(ids)
         self._deadline = deadline
         self._token_provider = token_provider
         self._sleep = sleep
         self._http = httpx2.AsyncClient(
             transport=_GoogleWriteGuard(
-                CappedTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False))
+                CappedTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
+                self._calendars,
             ),
             timeout=httpx2.Timeout(timeout),
             follow_redirects=False,
@@ -480,18 +524,22 @@ class GoogleClient:
 
     # -- Calendar ------------------------------------------------------------------
 
-    async def list_events(
+    def _events_url(self, calendar_id: object) -> str:
+        """URL of a configured calendar's events; ``invalid_input`` otherwise (no request)."""
+        cid = v.calendar_id(calendar_id)
+        if cid not in self._calendars:
+            raise GraphError("invalid_input")
+        return events_url(cid)
+
+    def _events_params(
         self,
-        *,
         time_min: datetime,
         time_max: datetime,
         time_zone: str,
         q: str | None,
         max_results: int,
         max_pages: int,
-    ) -> tuple[list[dict[str, Any]], bool]:
-        """Expanded events in ``[time_min, time_max)`` (≤366 days); ``truncated`` if a
-        ``nextPageToken`` is still pending after ``max_pages`` pages."""
+    ) -> tuple[Params, int]:
         validate_range(time_min, time_max)
         base: Params = [
             ("singleEvents", "true"),
@@ -503,38 +551,93 @@ class GoogleClient:
         ]
         if q is not None:
             base.append(("q", v.gmail_query(q)))
-        pages = _bounded_int(max_pages, 1, MAX_EVENT_PAGES)
+        return base, _bounded_int(max_pages, 1, MAX_EVENT_PAGES)
 
-        async def run() -> tuple[list[dict[str, Any]], bool]:
-            items: list[dict[str, Any]] = []
-            token: str | None = None
-            for _ in range(pages):
-                params = list(base)
-                if token is not None:
-                    params.append(("pageToken", token))
-                data = await self._get_json(EVENTS_URL, params)
-                value = data.get("items", [])
-                if not isinstance(value, list):
-                    raise GraphError("graph_error")
-                items.extend(item for item in value if isinstance(item, dict))
-                nxt = data.get("nextPageToken")
-                if nxt is None:
-                    return items, False
+    async def _list_events_run(
+        self, url: str, base: Params, pages: int
+    ) -> tuple[list[dict[str, Any]], bool]:
+        items: list[dict[str, Any]] = []
+        token: str | None = None
+        for _ in range(pages):
+            params = list(base)
+            if token is not None:
+                params.append(("pageToken", token))
+            data = await self._get_json(url, params)
+            value = data.get("items", [])
+            if not isinstance(value, list):
+                raise GraphError("graph_error")
+            items.extend(item for item in value if isinstance(item, dict))
+            nxt = data.get("nextPageToken")
+            if nxt is None:
+                return items, False
+            try:
+                token = v.page_token(nxt)
+            except GraphError:
+                raise GraphError("graph_error") from None
+        return items, True
+
+    async def list_events(
+        self,
+        *,
+        time_min: datetime,
+        time_max: datetime,
+        time_zone: str,
+        q: str | None,
+        max_results: int,
+        max_pages: int,
+        calendar_id: str = DEFAULT_CALENDAR_ID,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Expanded events of one configured calendar in ``[time_min, time_max)``
+        (≤366 days); ``truncated`` if a ``nextPageToken`` is still pending after
+        ``max_pages`` pages."""
+        url = self._events_url(calendar_id)
+        base, pages = self._events_params(time_min, time_max, time_zone, q, max_results, max_pages)
+        return await self._deadlined(self._list_events_run(url, base, pages))
+
+    async def list_events_many(
+        self,
+        calendar_ids: Sequence[str],
+        *,
+        time_min: datetime,
+        time_max: datetime,
+        time_zone: str,
+        q: str | None,
+        max_results: int,
+        max_pages: int,
+        concurrency: int = MAX_CONCURRENCY,
+    ) -> list[tuple[list[dict[str, Any]], bool] | GraphError]:
+        """:meth:`list_events` for several configured calendars concurrently under ONE
+        overall deadline (input order). Per-calendar failures are returned, not raised;
+        invalid parameters or an unconfigured id raise ``invalid_input`` before any request."""
+        if isinstance(calendar_ids, str) or not 1 <= len(calendar_ids) <= MAX_CALENDARS:
+            raise GraphError("invalid_input")
+        urls = [self._events_url(cid) for cid in calendar_ids]
+        base, pages = self._events_params(time_min, time_max, time_zone, q, max_results, max_pages)
+        sem = asyncio.Semaphore(_bounded_int(concurrency, 1, MAX_CONCURRENCY))
+
+        async def one(url: str) -> tuple[list[dict[str, Any]], bool] | GraphError:
+            async with sem:
                 try:
-                    token = v.page_token(nxt)
-                except GraphError:
-                    raise GraphError("graph_error") from None
-            return items, True
+                    return await self._list_events_run(url, base, pages)
+                except GraphError as exc:
+                    return exc
+
+        async def run() -> list[tuple[list[dict[str, Any]], bool] | GraphError]:
+            return list(await asyncio.gather(*(one(url) for url in urls)))
 
         return await self._deadlined(run())
 
-    async def get_event(self, event_id: str, *, time_zone: str) -> dict[str, Any]:
+    async def get_event(
+        self, event_id: str, *, time_zone: str, calendar_id: str = DEFAULT_CALENDAR_ID
+    ) -> dict[str, Any]:
+        url = self._events_url(calendar_id)
         eid = v.event_id(event_id)
         params: Params = [("timeZone", _time_zone(time_zone))]
-        return await self._deadlined(self._get_json(f"{EVENTS_URL}/{eid}", params))
+        return await self._deadlined(self._get_json(f"{url}/{eid}", params))
 
 
 __all__ = [
+    "CALENDARS_URL",
     "CALENDAR_HOST",
     "EVENTS_URL",
     "GMAIL_BASE_URL",
@@ -542,4 +645,5 @@ __all__ = [
     "GoogleClient",
     "WriteGuardError",
     "check_google_request",
+    "events_url",
 ]

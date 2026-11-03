@@ -138,6 +138,7 @@ class FakeGoogleClient(GoogleClient):
         next_token: str | None = None,
         events: list[dict[str, Any]] | None = None,
         events_truncated: bool = False,
+        calendars: dict[str, tuple[list[dict[str, Any]], bool]] | None = None,
         errors: dict[str, Any] | None = None,
     ) -> None:
         self.labels = labels or []
@@ -147,6 +148,8 @@ class FakeGoogleClient(GoogleClient):
         self.next_token = next_token
         self.events = events or []
         self.events_truncated = events_truncated
+        # Per-calendar ``(events, truncated)``; ``events`` above is the ``primary`` default.
+        self.calendars = calendars or {}
         self.errors: dict[str, Any] = errors or {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.closed = False
@@ -234,21 +237,60 @@ class FakeGoogleClient(GoogleClient):
         q: str | None,
         max_results: int,
         max_pages: int,
+        calendar_id: str = "primary",
     ) -> tuple[list[dict[str, Any]], bool]:
         self._hit(
             "list_events",
+            calendar_id,
             time_min=time_min,
             time_max=time_max,
             time_zone=time_zone,
             q=q,
             max_results=max_results,
             max_pages=max_pages,
+            calendar_id=calendar_id,
         )
-        return [dict(e) for e in self.events], self.events_truncated
+        events, truncated = self.calendars.get(calendar_id, (self.events, self.events_truncated))
+        return [dict(e) for e in events], truncated
 
-    async def get_event(self, event_id: str, *, time_zone: str) -> dict[str, Any]:
-        self._hit("get_event", event_id, event_id=event_id, time_zone=time_zone)
-        for e in self.events:
+    async def list_events_many(
+        self,
+        calendar_ids: Sequence[str],
+        *,
+        time_min: datetime,
+        time_max: datetime,
+        time_zone: str,
+        q: str | None,
+        max_results: int,
+        max_pages: int,
+        concurrency: int = 4,
+    ) -> list[tuple[list[dict[str, Any]], bool] | GraphError]:
+        out: list[tuple[list[dict[str, Any]], bool] | GraphError] = []
+        for cid in calendar_ids:
+            try:
+                out.append(
+                    await self.list_events(
+                        time_min=time_min,
+                        time_max=time_max,
+                        time_zone=time_zone,
+                        q=q,
+                        max_results=max_results,
+                        max_pages=max_pages,
+                        calendar_id=cid,
+                    )
+                )
+            except GraphError as exc:
+                out.append(exc)
+        return out
+
+    async def get_event(
+        self, event_id: str, *, time_zone: str, calendar_id: str = "primary"
+    ) -> dict[str, Any]:
+        self._hit(
+            "get_event", event_id, event_id=event_id, time_zone=time_zone, calendar_id=calendar_id
+        )
+        events = self.calendars.get(calendar_id, (self.events, False))[0]
+        for e in events:
             if e.get("id") == event_id:
                 return dict(e)
         raise GraphError("not_found")

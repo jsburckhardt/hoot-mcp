@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-03
+
+### Added
+- Google: read configured non-primary calendars (#55). `HOOT_GOOGLE_CALENDARS` (default `primary`) takes up
+  to 10 comma-separated `id` or `alias=id` entries (strict id/alias validation, never echoed). `list_events` /
+  `search_events` query all configured calendars concurrently under one deadline and merge by start; new
+  optional `calendar` input (alias or id) restricts to one; each event and `get_event` output carries
+  `calendar` (alias, else id); unreadable calendars (not found / forbidden) are listed in `calendar_errors`
+  instead of failing the call unless every calendar fails. `get_event` takes an optional `calendar`
+  (default `primary` if configured, else the first). No new scope. Microsoft tools and schemas unchanged;
+  the variable is ignored (warning) for Microsoft.
+
+### Security
+- Google write guard: calendar GETs are allowed only for the configured calendar ids; the single path
+  segment must be the id's canonical once-percent-encoded form (double encoding, `%2F`, lowercase or
+  needless escapes and unconfigured ids are rejected). Still no non-GET calendar request.
+
 ## [0.4.1] - 2026-11-02
 
 ### Fixed

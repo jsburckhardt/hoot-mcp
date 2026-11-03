@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from hoot.config import PROVIDER_GOOGLE, Config
+from hoot.config import PROVIDER_GOOGLE, Config, parse_calendars
 from hoot.tools.base import ToolSpec
 from hoot.tools.gcal import gcal_tools
 
@@ -130,9 +130,9 @@ async def test_get_event_detail_mapping() -> None:
     out = await call(client, "get_event", id="fakeevent1")
     assert client.calls[0] == (
         "get_event",
-        {"event_id": "fakeevent1", "time_zone": "Australia/Sydney"},
+        {"event_id": "fakeevent1", "time_zone": "Australia/Sydney", "calendar_id": "primary"},
     )
-    assert out.id == "fakeevent1"
+    assert out.id == "fakeevent1" and out.calendar == "primary"
     assert [(a.type, a.response) for a in out.attendees] == [
         ("required", "accepted"),
         ("optional", "tentative"),
@@ -205,3 +205,172 @@ def test_raw_description_truncated_before_html_to_text(monkeypatch: pytest.Monke
     assert seen == [gcal.MAX_RAW_DESCRIPTION]
     plain = "b" * (gcal.MAX_RAW_DESCRIPTION + 10)
     assert gcal._text(plain) == "b" * gcal.MAX_RAW_DESCRIPTION
+
+
+# --- multiple calendars (#55) -------------------------------------------------
+
+FAMILY = "fakefamily0000000001@group.calendar.google.com"
+HOLIDAYS = "en.australian#holiday@group.v.calendar.google.com"
+MULTI = Config(
+    provider=PROVIDER_GOOGLE,
+    timezone="UTC",
+    account="gmail",
+    google_calendars=parse_calendars(f"primary,family={FAMILY},holidays={HOLIDAYS}"),
+)
+
+
+def ev(eid: str, start: str, summary: str = "Subject 1") -> dict[str, Any]:
+    return {
+        "id": eid,
+        "summary": summary,
+        "start": {"dateTime": start},
+        "end": {"dateTime": start},
+    }
+
+
+async def mcall(client: FakeGoogleClient, name: str, **args: Any) -> Any:
+    spec = tools(client, MULTI)[name]
+    return await spec.handler(spec.input_model.model_validate(args))
+
+
+@pytest.mark.anyio
+async def test_list_events_merges_all_calendars_sorted_with_labels() -> None:
+    client = FakeGoogleClient(
+        calendars={
+            "primary": (
+                [ev("p1", "2026-02-10T09:00:00Z"), ev("p2", "2026-02-12T09:00:00Z")],
+                False,
+            ),
+            FAMILY: ([ev("f1", "2026-02-11T09:00:00Z")], False),
+            HOLIDAYS: ([{"id": "h1", "start": {"date": "2026-02-09"}, "end": {}}], False),
+        }
+    )
+    out = await mcall(client, "list_events", **RANGE)
+    assert [(e.id, e.calendar) for e in out.events] == [
+        ("h1", "holidays"),
+        ("p1", "primary"),
+        ("f1", "family"),
+        ("p2", "primary"),
+    ]
+    assert [e.index for e in out.events] == [0, 1, 2, 3]
+    assert out.truncated is False and out.calendar_errors == []
+    assert [kw["calendar_id"] for _, kw in client.calls] == ["primary", FAMILY, HOLIDAYS]
+    assert inner(out.content.fields["1.subject"]) == "Subject 1"
+
+
+@pytest.mark.anyio
+async def test_list_events_overall_limit_and_truncation() -> None:
+    client = FakeGoogleClient(
+        calendars={
+            "primary": (
+                [ev("p1", "2026-02-10T09:00:00Z"), ev("p2", "2026-02-12T09:00:00Z")],
+                False,
+            ),
+            FAMILY: ([ev("f1", "2026-02-11T09:00:00Z")], False),
+            HOLIDAYS: ([], False),
+        }
+    )
+    out = await mcall(client, "list_events", **RANGE, limit=2)
+    assert [e.id for e in out.events] == ["p1", "f1"]
+    assert out.truncated is True
+    assert {kw["max_results"] for _, kw in client.calls} == {2}  # per-calendar cap
+    client = FakeGoogleClient(
+        calendars={"primary": ([], False), FAMILY: ([], True), HOLIDAYS: ([], False)}
+    )
+    assert (await mcall(client, "list_events", **RANGE)).truncated is True
+
+
+@pytest.mark.anyio
+async def test_calendar_input_restricts_by_alias_or_id() -> None:
+    client = FakeGoogleClient(calendars={FAMILY: ([ev("f1", "2026-02-11T09:00:00Z")], False)})
+    out = await mcall(client, "list_events", **RANGE, calendar="family")
+    assert [e.calendar for e in out.events] == ["family"]
+    out = await mcall(client, "list_events", **RANGE, calendar=FAMILY)
+    assert [e.calendar for e in out.events] == ["family"]
+    assert [kw["calendar_id"] for _, kw in client.calls] == [FAMILY, FAMILY]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["other", "FAMILY", "fakeother@group.calendar.google.com"])
+async def test_unknown_calendar_rejected_without_echo(name: str) -> None:
+    client = FakeGoogleClient()
+    for tool, extra in (
+        ("list_events", RANGE),
+        ("search_events", {**RANGE, "query": "x"}),
+        ("get_event", {"id": "fakeevent1"}),
+    ):
+        with pytest.raises(ToolError, match="Unknown calendar") as e:
+            await mcall(client, tool, **extra, calendar=name)
+        assert name not in str(e.value)
+    assert client.calls == []
+
+
+@pytest.mark.anyio
+async def test_per_calendar_errors_reported_not_fatal() -> None:
+    client = FakeGoogleClient(
+        calendars={"primary": ([ev("p1", "2026-02-10T09:00:00Z")], False)},
+        errors={f"list_events:{FAMILY}": "not_found", f"list_events:{HOLIDAYS}": "forbidden"},
+    )
+    out = await mcall(client, "list_events", **RANGE)
+    assert [e.id for e in out.events] == ["p1"]
+    assert [(c.calendar, c.error) for c in out.calendar_errors] == [
+        ("family", "not_found"),
+        ("holidays", "forbidden"),
+    ]
+    out = await mcall(client, "search_events", **RANGE, query="x")
+    assert len(out.calendar_errors) == 2
+
+
+@pytest.mark.anyio
+async def test_all_calendars_failing_or_hard_error_fails_the_call() -> None:
+    client = FakeGoogleClient(errors={"list_events": "not_found"})
+    with pytest.raises(ToolError, match="not found"):
+        await mcall(client, "list_events", **RANGE)
+    client = FakeGoogleClient(errors={f"list_events:{FAMILY}": "throttled"})
+    with pytest.raises(ToolError, match=r"(?i)throttl|rate|too many"):
+        await mcall(client, "list_events", **RANGE)
+
+
+@pytest.mark.anyio
+async def test_search_events_capped_calendar_cuts_merge_at_scanned_until() -> None:
+    capped = [ev(f"f{i}", f"2026-02-10T{i:02d}:00:00Z") for i in range(3)]
+    client = FakeGoogleClient(
+        calendars={
+            "primary": (
+                [ev("p1", "2026-02-10T01:30:00Z"), ev("p2", "2026-02-12T00:00:00Z")],
+                False,
+            ),
+            FAMILY: (capped, True),
+            HOLIDAYS: ([], False),
+        }
+    )
+    out = await mcall(client, "search_events", **RANGE, query="x")
+    assert [e.id for e in out.events] == ["f0", "f1", "p1", "f2"]  # p2 is after the cut
+    assert out.scanned == 5 and out.scan_capped is True
+    assert out.scanned_until == "2026-02-10T02:00:00"
+    assert {kw["q"] for _, kw in client.calls} == {"x"}
+    assert out.truncated is False
+
+
+@pytest.mark.anyio
+async def test_get_event_calendar_choice() -> None:
+    client = FakeGoogleClient(calendars={HOLIDAYS: ([ev("h1", "2026-02-10T00:00:00Z")], False)})
+    out = await mcall(client, "get_event", id="h1", calendar="holidays")
+    assert out.calendar == "holidays" and client.calls[-1][1]["calendar_id"] == HOLIDAYS
+    cfg = Config(
+        provider=PROVIDER_GOOGLE,
+        account="gmail",
+        google_calendars=parse_calendars(f"family={FAMILY},{HOLIDAYS}"),
+    )
+    spec = tools(client, cfg)["get_event"]
+    out = await spec.handler(spec.input_model.model_validate({"id": "h1", "calendar": HOLIDAYS}))
+    assert out.calendar == HOLIDAYS  # no alias: label is the id
+    with pytest.raises(ToolError, match="not found"):  # default: first configured (family)
+        await spec.handler(spec.input_model.model_validate({"id": "h1"}))
+    assert client.calls[-1][1]["calendar_id"] == FAMILY
+
+
+def test_descriptions_list_configured_labels() -> None:
+    specs = tools(FakeGoogleClient(), MULTI)
+    assert "primary, family, holidays" in specs["list_events"].description
+    assert "primary, family, holidays" in specs["search_events"].description

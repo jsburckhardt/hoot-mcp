@@ -172,3 +172,87 @@ def test_http_client_calls_limited_to_get_post_aclose() -> None:
     ]
     assert len(posts) == 1
     assert {kw.arg for kw in posts[0].keywords} == {"content", "headers"}
+
+
+# --- configured calendars (#55) -------------------------------------------------
+
+CAL = "https://www.googleapis.com/calendar/v3/calendars"
+FAM = "fakefamily0000000001@group.calendar.google.com"
+HOL = "en.australian#holiday@group.v.calendar.google.com"
+FAM_ENC = "fakefamily0000000001%40group.calendar.google.com"
+HOL_ENC = "en.australian%23holiday%40group.v.calendar.google.com"
+CONFIGURED = frozenset({FAM, HOL, "a+b_c-d.e"})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{CAL}/{FAM_ENC}/events?singleEvents=true&maxResults=10",
+        f"{CAL}/{HOL_ENC}/events?timeZone=UTC",
+        f"{CAL}/{HOL_ENC}/events/abc_1?timeZone=UTC",
+        f"{CAL}/a%2Bb_c-d.e/events",
+    ],
+)
+def test_configured_calendars_allowed(url: str) -> None:
+    check_google_request("GET", url, b"", CONFIGURED)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{C}",  # primary is not configured here
+        f"{CAL}/primary/events/abc",
+        f"{CAL}/fakeother%40group.calendar.google.com/events",  # unconfigured id
+        f"{CAL}/{FAM_ENC.replace('%40', '%2540')}/events",  # double-encoded
+        f"{CAL}/{FAM}/events",  # raw '@' (not the canonical encoding)
+        f"{CAL}/{FAM_ENC.replace('%40', '%40%2F')}/events",  # encoded '/'
+        f"{CAL}/{FAM_ENC}%2Fevents",
+        f"{CAL}/{FAM_ENC}%2F..%2Fother/events",
+        f"{CAL}/%66akefamily0000000001%40group.calendar.google.com/events",  # needless escape
+        f"{CAL}/a+b_c-d.e/events",  # raw '+'
+        f"{CAL}/a%2bb_c-d.e/events",  # lowercase hex
+        f"{CAL}/%FF/events",  # not UTF-8
+        f"{CAL}/{FAM_ENC}/events/",
+        f"{CAL}/{FAM_ENC}/events/abc/instances",
+        f"{CAL}/{FAM_ENC}/events/abc%2F1",
+        f"{CAL}/{FAM_ENC}/acl",
+        f"{CAL}/{FAM_ENC}",
+        f"{CAL}//events",
+        f"{CAL}/{FAM_ENC}/events?fields=*",
+        f"{CAL}/{FAM_ENC}/events/abc?q=x",
+        "https://www.googleapis.com/calendar/v3/users/me/calendarList",
+        f"https://gmail.googleapis.com/calendar/v3/calendars/{FAM_ENC}/events",
+    ],
+)
+def test_calendar_paths_outside_allowlist_blocked(url: str) -> None:
+    with pytest.raises(WriteGuardError):
+        check_google_request("GET", url, b"", CONFIGURED)
+
+
+def test_primary_default_allowlist_only() -> None:
+    check_google_request("GET", f"{C}/abc", b"")
+    with pytest.raises(WriteGuardError):
+        check_google_request("GET", f"{CAL}/{FAM_ENC}/events", b"")
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_configured_calendar_writes_blocked(method: str) -> None:
+    with pytest.raises(WriteGuardError):
+        check_google_request(method, f"{CAL}/{FAM_ENC}/events", MARK_READ_BODY, CONFIGURED)
+
+
+def test_transport_guard_uses_client_allowlist() -> None:
+    rec = Recorder(httpx2.Response(200, json={"items": []}))
+    client = rec.client(calendar_ids=[FAM])
+
+    async def go() -> None:
+        async with client:
+            with pytest.raises(WriteGuardError):
+                await client._http.get(f"{C}")  # primary not configured
+            with pytest.raises(WriteGuardError):
+                await client._http.get(f"{CAL}/fakeother%40example.com/events")
+            await client._http.get(f"{CAL}/{FAM_ENC}/events")
+
+    run(go())
+    assert len(rec.requests) == 1
+    assert rec.requests[0].url.raw_path == f"/calendar/v3/calendars/{FAM_ENC}/events".encode()

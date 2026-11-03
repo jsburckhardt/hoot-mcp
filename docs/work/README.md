@@ -27,3 +27,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261029-mark-read](20261029-mark-read/) | Opt-in mark_read (v0.3) | [#40](https://github.com/jsburckhardt/hoot-mcp/issues/40) | [#41](https://github.com/jsburckhardt/hoot-mcp/pull/41) |
 | [20261102-gmail](20261102-gmail/) | Gmail + Google Calendar provider (v0.4) | [#42](https://github.com/jsburckhardt/hoot-mcp/issues/42) | [#47](https://github.com/jsburckhardt/hoot-mcp/pull/47) |
 | [20261102-expired-scopes](20261102-expired-scopes/) | Granted scopes lost after access-token expiry | [#48](https://github.com/jsburckhardt/hoot-mcp/issues/48) | [#49](https://github.com/jsburckhardt/hoot-mcp/pull/49) |
+| [20261103-google-calendars](20261103-google-calendars/) | Google: read configured non-primary calendars (v0.5) | [#55](https://github.com/jsburckhardt/hoot-mcp/issues/55) | TBD |

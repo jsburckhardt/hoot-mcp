@@ -82,13 +82,26 @@ async def test_google_server_registers_same_read_tool_names(granted: frozenset[s
 
 
 @pytest.mark.anyio
-async def test_microsoft_and_google_publish_identical_schemas() -> None:
+async def test_microsoft_and_google_publish_compatible_schemas() -> None:
+    """Mail schemas are identical. Google calendar schemas (#55) are a strict superset:
+    one optional ``calendar`` input, plus ``calendar`` per event and ``calendar_errors``."""
     ms = {t.name: t for t in await build_server(Config(), frozenset(), fake_deps()).list_tools()}
     gg = {t.name: t for t in await build_server(GOOGLE_CONFIG, READ, google_deps()).list_tools()}
     assert set(ms) == set(gg) == ALL
-    for name in ALL:
+    calendar = {"list_events", "get_event", "search_events"}
+    for name in ALL - calendar:
         assert ms[name].input_schema == gg[name].input_schema, name
         assert ms[name].output_schema == gg[name].output_schema, name
+    for name in calendar:
+        g_in = dict(gg[name].input_schema)
+        g_props = dict(g_in["properties"])
+        assert "calendar" not in g_in.get("required", [])
+        del g_props["calendar"]
+        assert {**g_in, "properties": g_props} == ms[name].input_schema, name
+        m_out, g_out = ms[name].output_schema, gg[name].output_schema
+        assert m_out is not None and g_out is not None
+        assert set(m_out["properties"]) < set(g_out["properties"]), name
+        assert set(m_out.get("required", [])) <= set(g_out.get("required", [])), name
 
 
 @pytest.mark.anyio

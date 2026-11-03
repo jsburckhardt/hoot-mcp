@@ -14,7 +14,7 @@ New work touches this component if it:
 - changes paging, retries, error mapping, id rules or the write guard
 
 ## Rules
-- MUST only reach `https://gmail.googleapis.com/gmail/v1/users/me/` and `https://www.googleapis.com/calendar/v3/calendars/primary/events`
+- MUST only reach `https://gmail.googleapis.com/gmail/v1/users/me/` and `https://www.googleapis.com/calendar/v3/calendars/{id}/events` for the configured calendar ids (`calendar_ids`, from `HOOT_GOOGLE_CALENDARS`; default `primary`), each percent-encoded exactly once (`quote(id, safe='')`)
 - MUST expose typed methods only (no generic `get(path)`/`post`); build paths from validated ids
 - MUST route every request through `_GoogleWriteGuard` → `check_google_request`: GET to the two prefixes, no body; the only other request is `POST …/users/me/messages/[0-9a-f]{8,32}/modify` (no query) with body exactly `{"removeLabelIds":["UNREAD"]}` or `{"addLabelIds":["UNREAD"]}`; else `WriteGuardError` before sending
 - MUST page with `pageToken` strings (`^[A-Za-z0-9_\-]{1,512}$`), never URLs; page caps per call
@@ -24,16 +24,18 @@ New work touches this component if it:
 - AST rule (CC-graph-client) extended: HTTP client allowed in `graph/client.py`, `google/client.py`, `google/oauth.py` only; `self._http` calls limited to `get`, `post`, `aclose` here
 
 ## Interfaces
-`GoogleClient(token_provider, transport=None, *, sleep=asyncio.sleep, timeout=10.0, deadline=60.0)`:
+`GoogleClient(token_provider, transport=None, *, sleep=asyncio.sleep, timeout=10.0, deadline=60.0, calendar_ids=("primary",))` (1–10 distinct valid ids, else `invalid_input`):
 - `list_labels() -> list[dict]`; `get_label(label_id) -> dict`; `get_profile() -> dict`
 - `list_message_ids(*, label_ids: tuple[str, ...], q: str | None, max_results: int, page_token: str | None, include_spam_trash: bool) -> tuple[list[str], str | None]`
 - `get_message(message_id, *, fmt: Literal["metadata", "full"]) -> dict` (metadata headers fixed: From, Subject, To, Cc, Date)
 - `get_messages_metadata(ids: Sequence[str], concurrency: int = 4) -> list[dict | GraphError]` (input order)
-- `list_events(*, time_min: datetime, time_max: datetime, time_zone: str, q: str | None, max_results: int, max_pages: int) -> tuple[list[dict], bool]` (truncated flag)
-- `get_event(event_id, *, time_zone: str) -> dict`
+- `list_events(*, time_min: datetime, time_max: datetime, time_zone: str, q: str | None, max_results: int, max_pages: int, calendar_id: str = "primary") -> tuple[list[dict], bool]` (truncated flag)
+- `list_events_many(calendar_ids: Sequence[str], *, time_min, time_max, time_zone, q, max_results, max_pages, concurrency=4) -> list[tuple[list[dict], bool] | GraphError]` (input order; ONE overall deadline; per-calendar errors returned)
+- `get_event(event_id, *, time_zone: str, calendar_id: str = "primary") -> dict`
+- `events_url(calendar_id) -> str` (validated, encoded once); unconfigured `calendar_id` → `invalid_input` before any request
 - `set_message_unread(message_id, unread: bool) -> None` (the only write)
-- `aclose()`; `check_google_request(method, url, body: bytes) -> None`
-- `validation`: `message_id`, `label_id`, `event_id`, `page_token`, `gmail_query` (reuses `search_term` rules), `rfc3339(dt)`, `before_epoch(dt)`
+- `aclose()`; `check_google_request(method, url, body: bytes, calendars: frozenset[str] = frozenset({"primary"})) -> None`
+- `validation`: `message_id`, `label_id`, `event_id`, `calendar_id` (`hoot.config.CALENDAR_ID_RE`), `page_token`, `gmail_query` (reuses `search_term` rules), `rfc3339(dt)`, `before_epoch(dt)`
 
 ## Expectations & invariants
 - No network in tests (`httpx2.MockTransport`)
@@ -54,6 +56,12 @@ New work touches this component if it:
   deadline and returns per-label errors; `list_folders` skips `not_found` (label deleted meanwhile) and
   raises any other error. Calendar descriptions are truncated (8 × `BODY_LIMIT` chars) before
   `html_to_text`.
+- 2026-11-03 (#55): configured calendars. The guard's calendar routes are
+  `/calendar/v3/calendars/{id}/events[/{eventId}]` where the raw `{id}` segment must be
+  `([A-Za-z0-9._-]|%[0-9A-F]{2})+`, decode (strict UTF-8) to an id in the client's allowlist, and equal
+  `quote(id, safe='')` byte for byte (rejects double encoding, `%2F`, lowercase or needless escapes, raw
+  `@`/`+`, unconfigured ids and `primary` when not configured). Other Google paths still reject any `%`.
+  `list_events_many` added for the multi-calendar tools (ADR-20261102-google-provider, Amendments).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

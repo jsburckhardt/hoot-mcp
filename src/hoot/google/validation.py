@@ -1,7 +1,9 @@
 """Strict validation for Gmail / Google Calendar ids and parameters (CC-google-client).
 
 Every id is checked against a narrow charset before it becomes a URL path segment, so
-paths never need percent-encoding and cannot contain ``/``, ``.``, ``%``, ``?`` or ``#``.
+message/label/event paths never need percent-encoding and cannot contain ``/``, ``.``,
+``%``, ``?`` or ``#``. Calendar ids (``@ . # _ - +``) are percent-encoded exactly once
+by the client and must also be configured (``HOOT_GOOGLE_CALENDARS``).
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ import re
 from datetime import datetime
 from typing import Final
 
+from hoot.config import CALENDAR_ID_RE
 from hoot.graph.errors import GraphError
 from hoot.graph.validation import search_term
 
@@ -38,6 +41,11 @@ def label_id(value: object) -> str:
 def event_id(value: object) -> str:
     """Calendar event id: ``^[A-Za-z0-9_]{1,1024}$`` (base32hex + instance suffix)."""
     return _match(EVENT_ID_RE, value)
+
+
+def calendar_id(value: object) -> str:
+    """Calendar id: ``CALENDAR_ID_RE`` (letters, digits, ``@ . # _ - +``; no ``/ ? %``)."""
+    return _match(CALENDAR_ID_RE, value)
 
 
 def page_token(value: object) -> str:
