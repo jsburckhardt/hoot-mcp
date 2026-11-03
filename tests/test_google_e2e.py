@@ -174,3 +174,91 @@ async def test_microsoft_config_registers_microsoft_tools_only() -> None:
             factory(deps)
     for ms_factory in (mail_tools, calendar_tools, mail_mark_tools):
         assert ms_factory(deps)
+
+
+# --- two configured calendars (#55) ------------------------------------------------
+
+FAMILY = "fakefamily0000000001@group.calendar.google.com"
+FAMILY_EVENTS = (
+    "https://www.googleapis.com/calendar/v3/calendars/"
+    "fakefamily0000000001%40group.calendar.google.com/events"
+)
+SECONDARY_EVENT = "FAKEId00000001"
+
+
+class TwoCalendars:
+    """Primary + family fixtures, matched on the raw (encoded) path at the network edge."""
+
+    def __init__(self) -> None:
+        self.paths: list[bytes] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        raw = request.url.raw_path.split(b"?", 1)[0]
+        self.paths.append(raw)
+        prefix = b"/calendar/v3/calendars/"
+        if raw == prefix + b"primary/events":
+            return httpx2.Response(200, json=_fixture("calendar", "events_page.json"))
+        if raw == FAMILY_EVENTS.removeprefix("https://www.googleapis.com").encode():
+            return httpx2.Response(200, json=_fixture("calendar", "events_page_secondary.json"))
+        if raw.endswith(b"/events/" + SECONDARY_EVENT.encode()):
+            item = _fixture("calendar", "events_page_secondary.json")["items"][0]
+            return httpx2.Response(200, json=item)
+        raise AssertionError("unexpected request")  # pragma: no cover
+
+
+@pytest.mark.anyio
+async def test_two_calendars_end_to_end_through_client_and_guard() -> None:
+    env = {**GOOGLE_ENV, "HOOT_GOOGLE_CALENDARS": f"primary,family={FAMILY}"}
+    config = load_config(env)
+    fake = TwoCalendars()
+    google = GoogleClient(
+        token_provider=_token,
+        transport=httpx2.MockTransport(fake),
+        calendar_ids=[ref.id for ref in config.google_calendars],
+    )
+    deps = ToolDeps(graph=None, config=config, google=google)
+    server = build_server(config, GRANTED, deps)
+    rng = {"start": "2026-01-01T00:00:00Z", "end": "2026-03-01T00:00:00Z"}
+    try:
+        async with Client(server) as client:
+            result = await client.call_tool("list_events", {**rng, "limit": 100})
+            assert not result.is_error, result.content
+            out = result.structured_content
+            assert out is not None
+            labels = [(e["id"], e["calendar"]) for e in out["events"]]
+            assert ("FAKEId00000001", "family") in labels
+            assert ("fakeevent1", "primary") in labels
+            starts = [e["start"]["date_time"] for e in out["events"]]
+            assert starts == sorted(starts)
+            assert out["calendar_errors"] == []
+            assert out["truncated"] is True  # primary fixture has a nextPageToken
+
+            result = await client.call_tool(
+                "search_events", {**rng, "query": "x", "calendar": "family"}
+            )
+            assert not result.is_error
+            assert result.structured_content is not None
+            assert {e["calendar"] for e in result.structured_content["events"]} == {"family"}
+
+            result = await client.call_tool(
+                "get_event", {"id": SECONDARY_EVENT, "calendar": "family"}
+            )
+            assert not result.is_error
+            assert result.structured_content is not None
+            assert result.structured_content["calendar"] == "family"
+
+            before = len(fake.paths)
+            result = await client.call_tool("list_events", {**rng, "calendar": "holidays"})
+            assert result.is_error
+            assert len(fake.paths) == before
+        with pytest.raises(WriteGuardError):
+            await google._http.get(
+                "https://www.googleapis.com/calendar/v3/calendars/other%40example.com/events"
+            )
+        with pytest.raises(WriteGuardError):
+            await google._http.get(FAMILY_EVENTS.replace("%40", "%2540"))
+    finally:
+        await deps.aclose()
+    assert len(fake.paths) == 4  # primary + family, family search, family get
+    assert all(b"%40" in p for p in fake.paths if b"fakefamily" in p)

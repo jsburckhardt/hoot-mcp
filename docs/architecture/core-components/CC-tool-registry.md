@@ -164,6 +164,17 @@ Contract + gating tests; `just test`.
     the `truncated` / `scan_capped` signal.
   - `tests/test_google_e2e.py`: env → `build_server` → MCP client → all 8 tools → real `GoogleClient` and write
     guard → fake transport; a Microsoft config reaches only Graph.
+- 2026-11-03 (#55): Google calendar tools use Google-only models in `tools/gcal.py` that are strict supersets of
+  the Microsoft ones (Microsoft schemas unchanged): inputs `GoogleListEventsIn` / `GoogleSearchEventsIn` /
+  `GoogleGetEventIn` add optional `calendar` (alias or id from `Config.google_calendars`; unknown → fixed
+  ToolError listing configured labels, input never echoed); outputs `GoogleEventsOut` /
+  `GoogleSearchEventsOut` (`events: list[GoogleEventSummary]` with `calendar`, plus
+  `calendar_errors: list[{calendar, error: not_found|forbidden}]`) and `GoogleGetEventOut` (`calendar`).
+  `list_events`/`search_events` call `GoogleClient.list_events_many` over the selected calendars and merge by
+  start (ADR-20261102-google-provider, Amendments). Tool descriptions list the configured labels.
+  `make_deps` passes the configured ids to `GoogleClient(calendar_ids=...)`. The schema parity test asserts
+  identical mail schemas and superset calendar schemas. `tests/test_google_e2e.py` adds a two-calendar run
+  through the real client + guard (fixture `calendar/events_page_secondary.json`).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

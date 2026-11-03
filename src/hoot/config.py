@@ -6,6 +6,7 @@ offending variable but never echo its value.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -22,6 +23,7 @@ ENV_ALLOW_MAIL_MARK = "HOOT_ALLOW_MAIL_MARK"
 ENV_PROVIDER = "HOOT_PROVIDER"
 ENV_GOOGLE_CLIENT_ID = "HOOT_GOOGLE_CLIENT_ID"
 ENV_GOOGLE_CLIENT_SECRET = "HOOT_GOOGLE_CLIENT_SECRET"  # noqa: S105 - variable name
+ENV_GOOGLE_CALENDARS = "HOOT_GOOGLE_CALENDARS"
 
 PROVIDER_MICROSOFT = "microsoft"
 PROVIDER_GOOGLE = "google"
@@ -79,9 +81,37 @@ _GOOGLE_CLIENT_ID_RE = re.compile(r"^[0-9]{1,30}-[a-z0-9]{1,64}\.apps\.googleuse
 _GOOGLE_SECRET_RE = re.compile(r"^[A-Za-z0-9_\-]{8,128}$")
 _TIMEOUT_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 
+# Google calendar ids (ADR-20261102-google-provider, Amendments #55): letters, digits
+# and ``@ . # _ - +``, starting with a letter or digit (so never ``.``/``..``); no
+# ``/``, ``?``, ``%``, ``=``, ``,`` or whitespace. Percent-encoded once in URL paths.
+# Unanchored on purpose: use ONLY with ``fullmatch`` (``match``/``search`` would accept
+# a valid prefix followed by anything).
+CALENDAR_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@.#_+\-]{0,253}")
+CALENDAR_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+DEFAULT_CALENDAR_ID = "primary"
+MAX_CALENDARS = 10
+
+_log = logging.getLogger(__name__)
+
 
 class ConfigError(Exception):
     """Invalid or missing configuration. Messages never contain values."""
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarRef:
+    """One configured Google calendar: its id and an optional short alias."""
+
+    id: str
+    alias: str | None = None
+
+    @property
+    def label(self) -> str:
+        """Name shown to the agent: the alias if set, else the id."""
+        return self.alias if self.alias is not None else self.id
+
+
+DEFAULT_CALENDARS: tuple[CalendarRef, ...] = (CalendarRef(DEFAULT_CALENDAR_ID),)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +127,8 @@ class Config:
     google_client_id: str | None = None
     # Not confidential for desktop apps (Google), but never shown (T14).
     google_client_secret: str | None = field(default=None, repr=False)
+    # Google only (HOOT_GOOGLE_CALENDARS); ignored for Microsoft.
+    google_calendars: tuple[CalendarRef, ...] = DEFAULT_CALENDARS
 
     def require_client_id(self) -> str:
         if self.client_id is None:
@@ -159,6 +191,60 @@ def _parse_google_client_secret(env: Mapping[str, str]) -> str | None:
     if value is not None and not _GOOGLE_SECRET_RE.fullmatch(value):
         raise ConfigError(f"{ENV_GOOGLE_CLIENT_SECRET} has an invalid format")
     return value
+
+
+def parse_calendars(value: str) -> tuple[CalendarRef, ...]:
+    """Parse ``HOOT_GOOGLE_CALENDARS``: comma-separated ``id`` or ``alias=id`` entries.
+
+    At most :data:`MAX_CALENDARS`; aliases and ids must all be distinct (an alias may
+    not equal any id, its own included, and may not be ``primary``). Errors name the
+    variable and entry position, never a value.
+    """
+    entries = value.split(",")
+    if len(entries) > MAX_CALENDARS:
+        raise ConfigError(f"{ENV_GOOGLE_CALENDARS} allows at most {MAX_CALENDARS} calendars")
+    refs: list[CalendarRef] = []
+    names: set[str] = set()
+    for pos, raw in enumerate(entries, start=1):
+        entry = raw.strip()
+        alias: str | None = None
+        if "=" in entry:
+            alias, entry = (part.strip() for part in entry.split("=", 1))
+            if CALENDAR_ALIAS_RE.fullmatch(alias) is None:
+                raise ConfigError(
+                    f"{ENV_GOOGLE_CALENDARS} entry {pos}: alias must be 1-32 characters of "
+                    "a-z, 0-9 and '-', starting with a letter or digit"
+                )
+            if alias == DEFAULT_CALENDAR_ID:
+                # 'primary' is a calendar id; as an alias it would shadow the real one.
+                raise ConfigError(
+                    f"{ENV_GOOGLE_CALENDARS} entry {pos}: alias may not be '{DEFAULT_CALENDAR_ID}'"
+                )
+        if CALENDAR_ID_RE.fullmatch(entry) is None:
+            raise ConfigError(
+                f"{ENV_GOOGLE_CALENDARS} entry {pos}: calendar id must be 1-254 characters of "
+                "letters, digits and @ . # _ - +, starting with a letter or digit"
+            )
+        for name in (alias, entry):
+            if name is None:
+                continue
+            if name in names:
+                raise ConfigError(
+                    f"{ENV_GOOGLE_CALENDARS} entry {pos}: duplicate calendar id or alias"
+                )
+            names.add(name)
+        refs.append(CalendarRef(entry, alias))
+    return tuple(refs)
+
+
+def _parse_calendars(env: Mapping[str, str], provider: str) -> tuple[CalendarRef, ...]:
+    value = _get(env, ENV_GOOGLE_CALENDARS)
+    if value is None:
+        return DEFAULT_CALENDARS
+    if provider != PROVIDER_GOOGLE:
+        _log.warning("%s is set but ignored for provider %s", ENV_GOOGLE_CALENDARS, provider)
+        return DEFAULT_CALENDARS
+    return parse_calendars(value)
 
 
 def _parse_timezone(env: Mapping[str, str]) -> str:
@@ -235,6 +321,7 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
     ``login``/``logout``/``status``.
     """
     source: Mapping[str, str] = os.environ if env is None else env
+    provider = _parse_provider(source)
     return Config(
         client_id=_parse_client_id(source),
         timezone=_parse_timezone(source),
@@ -243,9 +330,10 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
         allow_mail_mark=_parse_flag(source, ENV_ALLOW_MAIL_MARK),
         account=_parse_account(source) if parse_account else None,
-        provider=_parse_provider(source),
+        provider=provider,
         google_client_id=_parse_google_client_id(source),
         google_client_secret=_parse_google_client_secret(source),
+        google_calendars=_parse_calendars(source, provider),
     )
 
 

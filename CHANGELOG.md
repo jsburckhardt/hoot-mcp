@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-03
+
+### Added
+- Google: read configured non-primary calendars (#55). `HOOT_GOOGLE_CALENDARS` (default `primary`) takes up
+  to 10 comma-separated `id` or `alias=id` entries (strict id/alias validation, never echoed). `list_events` /
+  `search_events` query all configured calendars concurrently under one deadline and merge by start; new
+  optional `calendar` input (alias or id) restricts to one; each event and `get_event` output carries
+  `calendar` (alias, else id); only `not_found` / `forbidden` calendars are listed in `calendar_errors`
+  (auth, timeout, throttling and other errors fail the call; if every calendar fails, the first error is
+  raised). Events in several configured calendars are de-duplicated (iCalUID + start, or id), keeping
+  the first configured calendar's label. `search_events` `scanned_until` is an inclusive boundary
+  (continue from it; null if a capped calendar had no readable start); `scanned` counts inspected
+  matches. The alias `primary` is rejected. `get_event` takes an optional `calendar`
+  (default `primary` if configured, else the first). No new scope. Microsoft tools and schemas unchanged;
+  the variable is ignored (warning) for Microsoft.
+
+### Security
+- Google write guard: calendar GETs are allowed only for the configured calendar ids; the single path
+  segment must be the id's canonical once-percent-encoded form (double encoding, `%2F`, lowercase or
+  needless escapes and unconfigured ids are rejected). Still no non-GET calendar request.
+
 ## [0.4.1] - 2026-11-02
 
 ### Fixed

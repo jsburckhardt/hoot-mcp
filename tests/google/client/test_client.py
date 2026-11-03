@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -11,7 +12,7 @@ from hoot.google import GoogleClient
 from hoot.google.client import EVENTS_URL, GMAIL_BASE_URL
 from hoot.graph.errors import GraphError
 
-from .conftest import TOKEN, Recorder, run
+from .conftest import TOKEN, Recorder, run, token
 
 START = datetime(2026, 11, 2, tzinfo=UTC)
 END = START + timedelta(days=7)
@@ -603,3 +604,133 @@ def test_get_labels_one_deadline_and_per_label_errors() -> None:
     assert isinstance(out[1], GraphError) and out[1].code == "not_found"
     assert isinstance(out[2], GraphError) and out[2].code == "invalid_input"
     assert len(rec.requests) == 2
+
+
+# --- configured calendars (#55) -------------------------------------------------
+
+HOLIDAY = "en.australian#holiday@group.v.calendar.google.com"
+HOLIDAY_PATH = (
+    b"/calendar/v3/calendars/en.australian%23holiday%40group.v.calendar.google.com/events"
+)
+
+
+def _events_kw(**kw: Any) -> dict[str, Any]:
+    return {
+        "time_min": START,
+        "time_max": END,
+        "time_zone": "UTC",
+        "q": None,
+        "max_results": 10,
+        "max_pages": 1,
+    } | kw
+
+
+def test_calendar_id_encoded_exactly_once() -> None:
+    rec = Recorder(
+        httpx2.Response(200, json={"items": [{"id": "a"}]}),
+        httpx2.Response(200, json={"id": "abc_1"}),
+    )
+
+    async def go() -> None:
+        async with rec.client(calendar_ids=["primary", HOLIDAY]) as c:
+            assert await c.list_events(**_events_kw(calendar_id=HOLIDAY)) == ([{"id": "a"}], False)
+            await c.get_event("abc_1", time_zone="UTC", calendar_id=HOLIDAY)
+
+    run(go())
+    assert rec.requests[0].url.raw_path.split(b"?")[0] == HOLIDAY_PATH
+    assert rec.requests[1].url.raw_path.split(b"?")[0] == HOLIDAY_PATH + b"/abc_1"
+
+
+@pytest.mark.parametrize("cid", ["other", "primary", "a/b", "a%40b", "", "..", 3])
+def test_unconfigured_or_invalid_calendar_rejected_before_request(cid: Any) -> None:
+    rec = Recorder()
+
+    async def go() -> None:
+        async with rec.client(calendar_ids=[HOLIDAY]) as c:
+            with pytest.raises(GraphError) as e:
+                await c.list_events(**_events_kw(calendar_id=cid))
+            assert e.value.code == "invalid_input"
+            with pytest.raises(GraphError):
+                await c.get_event("abc", time_zone="UTC", calendar_id=cid)
+            with pytest.raises(GraphError):
+                await c.list_events_many([HOLIDAY, cid], **_events_kw())
+
+    run(go())
+    assert rec.requests == []
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[], ["a/b"], ["primary", "primary"], [f"c{i}" for i in range(11)], "primary", [".."]],
+)
+def test_client_rejects_bad_calendar_allowlist(ids: Any) -> None:
+    with pytest.raises(GraphError):
+        GoogleClient(token, calendar_ids=ids)
+
+
+def test_list_events_many_concurrent_per_calendar_errors() -> None:
+    def route(request: httpx2.Request) -> httpx2.Response:
+        if b"holiday" in request.url.raw_path:
+            return httpx2.Response(404, json={})
+        return httpx2.Response(200, json={"items": [{"id": "p"}], "nextPageToken": "t"})
+
+    rec = Recorder(route, route)
+
+    async def go() -> list[Any]:
+        async with rec.client(calendar_ids=["primary", HOLIDAY]) as c:
+            return await c.list_events_many(["primary", HOLIDAY], **_events_kw())
+
+    first, second = run(go())
+    assert first == ([{"id": "p"}], True)
+    assert isinstance(second, GraphError) and second.code == "not_found"
+    assert len(rec.requests) == 2
+
+
+def test_list_events_many_one_overall_deadline() -> None:
+    async def slow_token() -> str:
+        await asyncio.sleep(0.2)
+        return TOKEN
+
+    async def go() -> None:
+        client = GoogleClient(
+            slow_token,
+            transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json={})),
+            deadline=0.05,
+            calendar_ids=["primary", HOLIDAY],
+        )
+        async with client:
+            with pytest.raises(GraphError) as e:
+                await client.list_events_many(["primary", HOLIDAY], **_events_kw())
+            assert e.value.code == "timeout"
+
+    run(go())
+
+
+def test_list_events_many_unexpected_error_cancels_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cancelled: list[str] = []
+
+    async def fake_run(url: str, base: Any, pages: Any) -> Any:
+        if "holiday" in url:
+            raise RuntimeError("boom")
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append(url)
+            raise
+        return [], False
+
+    async def go() -> None:
+        client = GoogleClient(
+            token,
+            transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json={})),
+            calendar_ids=["primary", HOLIDAY],
+        )
+        monkeypatch.setattr(client, "_list_events_run", fake_run)
+        async with client:
+            with pytest.raises(RuntimeError, match="boom"):
+                await client.list_events_many(["primary", HOLIDAY], **_events_kw())
+
+    run(go())
+    assert len(cancelled) == 1 and "primary" in cancelled[0]

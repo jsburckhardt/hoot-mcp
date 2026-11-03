@@ -60,7 +60,14 @@ def make_deps(config: Config) -> ToolDeps:
         return await auth.get_access_token(config)
 
     if config.provider == PROVIDER_GOOGLE:
-        return ToolDeps(graph=None, config=config, google=GoogleClient(token_provider=token))
+        return ToolDeps(
+            graph=None,
+            config=config,
+            google=GoogleClient(
+                token_provider=token,
+                calendar_ids=[ref.id for ref in config.google_calendars],
+            ),
+        )
     return ToolDeps(
         graph=GraphClient(token_provider=token, timezone=config.timezone), config=config
     )

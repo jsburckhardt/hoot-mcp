@@ -1,0 +1,63 @@
+{
+  "kind": "calendar#events",
+  "etag": "\"FAKEetag1\"",
+  "summary": "Subject 1",
+  "updated": "2026-01-13T03:00:00.000Z",
+  "timeZone": "UTC",
+  "accessRole": "reader",
+  "items": [
+    {
+      "kind": "calendar#event",
+      "etag": "\"FAKEetag2\"",
+      "id": "FAKEId00000001",
+      "status": "confirmed",
+      "htmlLink": "https://example.com/link/1",
+      "created": "2026-01-11T03:00:00.000Z",
+      "updated": "2026-01-12T03:00:00.000Z",
+      "summary": "Subject 2",
+      "description": "Lorem ipsum dolor sit amet 1.",
+      "location": "Location 1",
+      "creator": {
+        "email": "user1@example.com",
+        "displayName": "Person 1"
+      },
+      "organizer": {
+        "email": "user2@example.com",
+        "displayName": "Person 2",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-02-04T15:00:00Z",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-02-04T15:00:00Z",
+        "timeZone": "UTC"
+      },
+      "iCalUID": "FAKEId0000000000000000002",
+      "sequence": 0,
+      "eventType": "default"
+    },
+    {
+      "kind": "calendar#event",
+      "etag": "\"FAKEetag3\"",
+      "id": "FAKEId00000003",
+      "status": "confirmed",
+      "summary": "Subject 3",
+      "transparency": "transparent",
+      "visibility": "Text 1",
+      "organizer": {
+        "email": "user2@example.com",
+        "displayName": "Person 2",
+        "self": true
+      },
+      "start": {
+        "date": "2026-02-05"
+      },
+      "end": {
+        "date": "2026-02-06"
+      },
+      "eventType": "default"
+    }
+  ]
+}

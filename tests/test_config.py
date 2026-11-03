@@ -338,3 +338,89 @@ def test_scopes_microsoft_default_unchanged() -> None:
 def test_scopes_unknown_provider() -> None:
     with pytest.raises(ConfigError):
         required_scopes([], "yahoo")
+
+
+# --- HOOT_GOOGLE_CALENDARS (#55) -------------------------------------------------
+
+_G = {"HOOT_PROVIDER": "google"}
+FAM = "fakefamily0000000001@group.calendar.google.com"
+HOL = "en.australian#holiday@group.v.calendar.google.com"
+
+
+def test_google_calendars_default_primary() -> None:
+    from hoot.config import CalendarRef
+
+    assert load_config(_G).google_calendars == (CalendarRef("primary"),)
+    assert load_config(_G).google_calendars[0].label == "primary"
+
+
+def test_google_calendars_ids_and_aliases() -> None:
+    from hoot.config import CalendarRef
+
+    cfg = load_config({**_G, "HOOT_GOOGLE_CALENDARS": f" primary , family={FAM},holidays = {HOL}"})
+    assert cfg.google_calendars == (
+        CalendarRef("primary"),
+        CalendarRef(FAM, "family"),
+        CalendarRef(HOL, "holidays"),
+    )
+    assert [c.label for c in cfg.google_calendars] == ["primary", "family", "holidays"]
+    one = load_config({**_G, "HOOT_GOOGLE_CALENDARS": "a+b_c-d.e"}).google_calendars
+    assert one == (CalendarRef("a+b_c-d.e"),)
+
+
+SECRET_ISH = "zz-not-echoed-value"  # noqa: S105 - marker, not a secret
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{SECRET_ISH}/x",
+        f"{SECRET_ISH}?x",
+        f"{SECRET_ISH}%40x",
+        f"{SECRET_ISH} x",
+        f"{SECRET_ISH}\tx",
+        f".{SECRET_ISH}",
+        "..",
+        "primary,,x",
+        "primary,",
+        f"Bad_Alias={SECRET_ISH}",
+        f"-a={SECRET_ISH}",
+        f"{'a' * 33}={SECRET_ISH}",
+        f"a={SECRET_ISH}=x",
+        f"={SECRET_ISH}",
+        "a=",
+        f"{SECRET_ISH},{SECRET_ISH}",
+        f"a={SECRET_ISH},a=other",
+        f"primary,primary={SECRET_ISH}",
+        f"a={SECRET_ISH},b={SECRET_ISH}",
+        ",".join(f"c{i}" for i in range(11)),
+        "x" * 255,
+        "café",
+        f"primary={SECRET_ISH}",
+        f"{SECRET_ISH},primary=x",
+        f"x={SECRET_ISH},y=x",
+        f"ab={SECRET_ISH},ab",
+        f"ab,ab={SECRET_ISH}",
+        "ab=ab",
+    ],
+)
+def test_google_calendars_rejected_without_echo(value: str) -> None:
+    with pytest.raises(ConfigError, match="HOOT_GOOGLE_CALENDARS") as e:
+        load_config({**_G, "HOOT_GOOGLE_CALENDARS": value})
+    assert SECRET_ISH not in str(e.value)
+    assert value not in str(e.value)
+
+
+def test_google_calendars_max_ten_ok() -> None:
+    value = ",".join(f"c{i}" for i in range(10))
+    assert len(load_config({**_G, "HOOT_GOOGLE_CALENDARS": value}).google_calendars) == 10
+
+
+def test_google_calendars_ignored_for_microsoft(caplog: pytest.LogCaptureFixture) -> None:
+    from hoot.config import DEFAULT_CALENDARS
+
+    with caplog.at_level("WARNING", logger="hoot.config"):
+        cfg = load_config({"HOOT_GOOGLE_CALENDARS": f"bad/{SECRET_ISH}"})
+    assert cfg.google_calendars == DEFAULT_CALENDARS
+    assert "HOOT_GOOGLE_CALENDARS is set but ignored" in caplog.text
+    assert SECRET_ISH not in caplog.text

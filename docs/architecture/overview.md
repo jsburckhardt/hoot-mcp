@@ -35,7 +35,7 @@ flowchart LR
     subgraph G["Google cloud"]
         GAcc["accounts.google.com<br/>(user's browser only)"]
         GTok["oauth2.googleapis.com<br/>token / revoke"]
-        GApi["gmail.googleapis.com/gmail/v1/users/me<br/>www.googleapis.com/calendar/v3/calendars/primary/events"]
+        GApi["gmail.googleapis.com/gmail/v1/users/me<br/>www.googleapis.com/calendar/v3/calendars/{configured id}/events"]
     end
 
     Agent <-- "JSON-RPC over stdin/stdout" --> Srv

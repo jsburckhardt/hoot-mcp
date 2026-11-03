@@ -138,3 +138,27 @@ tools `src/hoot/tools/{gmail.py, gmail_mark.py, gcal.py}` (reuse models from `ma
   provider, `scope_key` compares Google scopes exactly, `ToolDeps` gains `require_graph()`/`require_google()`
   (CC-tool-registry Amendments). `list_events`/`search_events` request one page of `limit` / 100 events instead of 50 × ≤5 pages (same output; `truncated` / `scan_capped` = `nextPageToken` pending). Status Accepted with the implementation PR; the 7-day refresh claim for
   In-production unverified apps is still pending live confirmation (plan AC-12).
+- 2026-11-03 (#55, v0.5.0): **configured non-primary calendars.** `HOOT_GOOGLE_CALENDARS` (default `primary`)
+  lists ≤10 comma-separated `id` / `alias=id` entries; ids fullmatch `[A-Za-z0-9][A-Za-z0-9@.#_+\-]{0,253}`
+  (no `/ ? % =`, whitespace or leading `.`), aliases `[a-z0-9][a-z0-9-]{0,31}`; all aliases and ids distinct;
+  errors name the variable and entry number only. Ignored with a warning for Microsoft. No new scope
+  (`calendar.events.readonly` already reads every calendar the user can see) and no `calendarList`
+  discovery: only configured ids are reachable. Supersedes "calendar id fixed `primary`" above: the client
+  builds `calendar/v3/calendars/{quote(id, safe='')}/events[/{eventId}]` (id percent-encoded exactly once)
+  and refuses unconfigured ids (`invalid_input`, no request). The write guard (`check_google_request(...,
+  calendars)`, allowlist from the client) allows calendar GETs only when the single raw `{id}` segment is
+  `[A-Za-z0-9._-]|%XX` (uppercase hex), decodes (UTF-8, strict) to a configured id **and** equals that id's
+  canonical encoding byte for byte — double encoding, `%2F`, lowercase/needless escapes, raw `@`/`+` and extra
+  segments are rejected; still no non-GET calendar request. Tools: `list_events`/`search_events` call
+  `GoogleClient.list_events_many` (all selected calendars concurrently, ≤4 at once, ONE overall deadline,
+  per-calendar failures returned), request `limit` (search: 100) per calendar, merge by wall-clock start
+  (stable, calendar order on ties) and cut to `limit`; `truncated` = any calendar truncated or more merged
+  than `limit`. Search: when a calendar is capped, `scanned_until` = the earliest last-scanned start among
+  capped calendars and later matches of other calendars are dropped so the result is complete up to it;
+  `scanned` = matches inspected across calendars. Optional input `calendar` (alias or id) selects one;
+  unknown → fixed ToolError listing the configured labels (input never echoed). Each event and
+  `get_event` output gain `calendar` (alias, else id — configuration, emitted as metadata outside the
+  envelope); `not_found`/`forbidden` per calendar → `calendar_errors[{calendar, error}]`, other errors
+  or every calendar failing fail the call. `get_event` optional `calendar`, default `primary` if
+  configured, else the first entry. Google calendar tools now use Google-only models (`GoogleListEventsIn`,
+  `GoogleEventsOut`, …) that are strict supersets of the Microsoft ones; Microsoft schemas are unchanged.
