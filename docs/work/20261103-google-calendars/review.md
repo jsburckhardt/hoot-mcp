@@ -17,3 +17,6 @@ Status: done
 | 12 | `CALENDAR_ID_RE` is unanchored | Comment: use only with `fullmatch` |
 
 Process note: one source edit in this round was applied with a host Python helper instead of the patch tool (same resulting content; reviewed via `just verify`).
+
+## Round 2
+No blockers/majors. Accepted minors: same-iCalUID copies without a parseable start collapse into one (bad data only); dedupe by bare id assumes no cross-calendar id clash (Google ids are per-calendar; clash very unlikely).
