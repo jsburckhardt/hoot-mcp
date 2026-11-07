@@ -39,6 +39,11 @@ New work touches this component if it:
   `CAP_MAIL_MOVE = "mail.move"` → `Mail.ReadWrite` (Microsoft only; no `GOOGLE_CAPABILITY_SCOPES` entry);
   `MAIL_READWRITE_CAPS = {mail.mark, mail.move}`. `enabled_capabilities` adds `mail.move` iff flag AND provider
   `microsoft` AND non-empty folders.
+- 2026-11-07 (#60, ADR-20261107-mail-move Amendments): `HOOT_MAIL_MOVE_FOLDERS` is parsed for both providers
+  (Gmail user-label names on Google, same validation; no longer ignored for Google). `GOOGLE_CAPABILITY_SCOPES`
+  maps `mail.move` → `gmail.modify` (shared with `mail.mark`); `enabled_capabilities` adds `mail.move` iff flag AND
+  non-empty folders (any provider). Google move-only, mark-only and both request `gmail.modify` +
+  `calendar.events.readonly` (`GOOGLE_SCOPE_IMPLIES` drops `gmail.readonly`).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

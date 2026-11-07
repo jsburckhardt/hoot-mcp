@@ -8,7 +8,7 @@
 | [CC-config](CC-config.md) | Configuration | `src/hoot/config.py`, `tests/test_config.py` |
 | [CC-auth](CC-auth.md) | Authentication and token storage | `src/hoot/auth/**`, `tests/auth/**` |
 | [CC-graph-client](CC-graph-client.md) | Microsoft Graph client | `src/hoot/graph/**`, `tests/graph/**` |
-| [CC-tool-registry](CC-tool-registry.md) | MCP server and tool registry | `src/hoot/server.py`, `src/hoot/tools/**` (incl. `gmail.py`, `gmail_mark.py`, `gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py` |
+| [CC-tool-registry](CC-tool-registry.md) | MCP server and tool registry | `src/hoot/server.py`, `src/hoot/tools/**` (incl. `gmail.py`, `gmail_mark.py`, `gmail_move.py`, `gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py` |
 | [CC-sanitiser](CC-sanitiser.md) | Untrusted content sanitiser | `src/hoot/content/**`, `tests/content/**` |
 | [CC-cli](CC-cli.md) | Command-line interface | `src/hoot/cli.py`, `tests/test_cli.py` |
 | [CC-logging](CC-logging.md) | Logging and redaction | `src/hoot/logging.py`, `tests/test_logging.py` |

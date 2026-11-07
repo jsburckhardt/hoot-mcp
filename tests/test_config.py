@@ -6,8 +6,18 @@ import os
 import pytest
 
 from hoot.config import (
+    CALENDAR_EVENTS_READONLY as CAL_RO,
+)
+from hoot.config import (
+    GMAIL_MODIFY as GMAIL_MODIFY_SCOPE,
+)
+from hoot.config import (
+    GMAIL_READONLY as GMAIL_RO,
+)
+from hoot.config import (
     Config,
     ConfigError,
+    capability_scopes,
     enabled_capabilities,
     load_config,
     parse_move_folders,
@@ -272,13 +282,14 @@ def test_mail_move_folders_at_most_ten() -> None:
         load_config({"HOOT_MAIL_MOVE_FOLDERS": ",".join(f"f{i}" for i in range(11))})
 
 
-def test_mail_move_folders_ignored_for_google(caplog: pytest.LogCaptureFixture) -> None:
+def test_mail_move_folders_on_google() -> None:
+    # #60: on Google the names are Gmail user-label names; gmail.modify is the scope.
     cfg = load_config(
         {"HOOT_PROVIDER": "google", "HOOT_MAIL_MOVE_FOLDERS": "ole", "HOOT_ALLOW_MAIL_MOVE": "true"}
     )
-    assert cfg.mail_move_folders == ()
-    assert "mail.move" not in enabled_capabilities(cfg)
-    assert any("HOOT_MAIL_MOVE_FOLDERS" in r.getMessage() for r in caplog.records)
+    assert cfg.mail_move_folders == ("ole",)
+    assert "mail.move" in enabled_capabilities(cfg)
+    assert required_scopes(enabled_capabilities(cfg), "google") == {GMAIL_MODIFY_SCOPE, CAL_RO}
 
 
 def test_mail_move_capability_and_scopes() -> None:
@@ -298,9 +309,18 @@ def test_mail_move_capability_and_scopes() -> None:
     for cfg in (Config(allow_mail_move=True), Config(mail_move_folders=("ole",))):
         assert "mail.move" not in enabled_capabilities(cfg)
         assert "Mail.ReadWrite" not in required_scopes(enabled_capabilities(cfg))
-    # Google never enables it (no Google scope; capability_scopes would raise).
+    # Google (#60): enabled like Microsoft; mark, move and both share gmail.modify.
     google = Config(provider="google", allow_mail_move=True, mail_move_folders=("ole",))
-    assert "mail.move" not in enabled_capabilities(google)
+    assert "mail.move" in enabled_capabilities(google)
+    g_both = dataclasses.replace(google, allow_mail_mark=True)
+    g_mark = Config(provider="google", allow_mail_mark=True)
+    for cfg in (google, g_both, g_mark):
+        assert required_scopes(enabled_capabilities(cfg), "google") == {GMAIL_MODIFY_SCOPE, CAL_RO}
+        assert capability_scopes(enabled_capabilities(cfg), "google") == {
+            GMAIL_MODIFY_SCOPE,
+            GMAIL_RO,
+            CAL_RO,
+        }
 
 
 # --- provider + Google (#42) ---------------------------------------------------------

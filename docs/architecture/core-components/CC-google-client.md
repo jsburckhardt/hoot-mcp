@@ -16,7 +16,7 @@ New work touches this component if it:
 ## Rules
 - MUST only reach `https://gmail.googleapis.com/gmail/v1/users/me/` and `https://www.googleapis.com/calendar/v3/calendars/{id}/events` for the configured calendar ids (`calendar_ids`, from `HOOT_GOOGLE_CALENDARS`; default `primary`), each percent-encoded exactly once (`quote(id, safe='')`)
 - MUST expose typed methods only (no generic `get(path)`/`post`); build paths from validated ids
-- MUST route every request through `_GoogleWriteGuard` → `check_google_request`: GET to the two prefixes, no body; the only other request is `POST …/users/me/messages/[0-9a-f]{8,32}/modify` (no query) with body exactly `{"removeLabelIds":["UNREAD"]}` or `{"addLabelIds":["UNREAD"]}`; else `WriteGuardError` before sending
+- MUST route every request through `_GoogleWriteGuard` → `check_google_request`: GET to the two prefixes, no body; the only other request is `POST …/users/me/messages/[0-9a-f]{8,32}/modify` (no query) with body exactly `{"removeLabelIds":["UNREAD"]}` or `{"addLabelIds":["UNREAD"]}`, or (#60) `{"addLabelIds":["<id>"],"removeLabelIds":["INBOX"]}` for a non-system label id this client resolved from its configured move names; else `WriteGuardError` before sending
 - MUST page with `pageToken` strings (`^[A-Za-z0-9_\-]{1,512}$`), never URLs; page caps per call
 - MUST cap `maxResults` (mail ≤50, events ≤100 per page), date ranges ≤366 days
 - MUST set timeouts, one per-call deadline, ≤3 retries only on 429, 503 or a rate-limit 403 that carry `Retry-After` (see Amendments)
@@ -33,8 +33,9 @@ New work touches this component if it:
 - `list_events_many(calendar_ids: Sequence[str], *, time_min, time_max, time_zone, q, max_results, max_pages, concurrency=4) -> list[tuple[list[dict], bool] | GraphError]` (input order; ONE overall deadline; per-calendar errors returned)
 - `get_event(event_id, *, time_zone: str, calendar_id: str = "primary") -> dict`
 - `events_url(calendar_id) -> str` (validated, encoded once); unconfigured `calendar_id` → `invalid_input` before any request
-- `set_message_unread(message_id, unread: bool) -> None` (the only write)
-- `aclose()`; `check_google_request(method, url, body: bytes, calendars: frozenset[str] = frozenset({"primary"})) -> None`
+- `set_message_unread(message_id, unread: bool) -> None` (mark write)
+- `resolve_move_label(name) -> str`, `move_message(message_id, label_id) -> None` (move write, #60; constructor `move_label_names: Sequence[str] = ()`)
+- `aclose()`; `check_google_request(method, url, body: bytes, calendars: frozenset[str] = frozenset({"primary"}), move_labels: frozenset[str] = frozenset()) -> None`
 - `validation`: `message_id`, `label_id`, `event_id`, `calendar_id` (`hoot.config.CALENDAR_ID_RE`), `page_token`, `gmail_query` (reuses `search_term` rules), `rfc3339(dt)`, `before_epoch(dt)`
 
 ## Expectations & invariants
@@ -62,6 +63,14 @@ New work touches this component if it:
   `quote(id, safe='')` byte for byte (rejects double encoding, `%2F`, lowercase or needless escapes, raw
   `@`/`+`, unconfigured ids and `primary` when not configured). Other Google paths still reject any `%`.
   `list_events_many` added for the multi-calendar tools (ADR-20261102-google-provider, Amendments).
+- 2026-11-07 (#60, ADR-20261107-mail-move Amendments): `GoogleClient(move_label_names=...)` (validated like
+  `HOOT_MAIL_MOVE_FOLDERS`); `resolve_move_label(name)` — `invalid_input` without a request unless `name` is
+  configured (ignoring case); lists labels; exactly one `type == "user"` label with that name (ignoring case),
+  non-system id, else `not_found`; the id is added to the client-held set the guard reads.
+  `move_message(id, label_id)` — `invalid_input` without a request unless `label_id` is in that set; POSTs
+  `move_body(label_id)` to `MODIFY_URL_RE`; retries like the mark POST. `check_google_request` gains
+  `move_labels` (default empty → move bodies rejected); `MOVE_BODY_RE`, `SYSTEM_LABEL_IDS`,
+  `is_system_label_id`, `move_body` exported from `client.py`. Tests: `tests/google/client/test_move.py`.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

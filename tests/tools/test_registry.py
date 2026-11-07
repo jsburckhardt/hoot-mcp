@@ -11,6 +11,7 @@ from hoot.config import (
     CAP_MAIL_MARK,
     CAP_MAIL_MOVE,
     CAP_MAIL_READ,
+    GMAIL_MODIFY,
     Config,
 )
 from hoot.server import build_server
@@ -51,8 +52,8 @@ def test_table_shape() -> None:
     assert move.kind is Kind.WRITE
     assert move.flag == "HOOT_ALLOW_MAIL_MOVE"
     assert move.scopes_for("microsoft") == frozenset({"Mail.ReadWrite"})
-    assert move.scopes_for("google") is None  # ADR-20261107-mail-move: Microsoft only
-    assert move.factories_for("microsoft") and not move.factories_for("google")
+    assert move.scopes_for("google") == frozenset({GMAIL_MODIFY})  # #60
+    assert move.factories_for("microsoft") and move.factories_for("google")
     assert move.list_attr == "mail_move_folders"
 
 

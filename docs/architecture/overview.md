@@ -162,9 +162,9 @@ sequenceDiagram
     CLI->>Srv: run_stdio(config, scopes, make_deps(config))
     Srv->>Srv: setup_logging (stderr, redaction)
     Srv->>Reg: select_capabilities(config, scopes)
-    Note over Reg: READ caps → always<br/>WRITE caps → flag AND (mail.move: HOOT_MAIL_MOVE_FOLDERS non-empty)<br/>AND scope granted AND not over-scoped<br/>(scopes per HOOT_PROVIDER: mail.mark = Mail.ReadWrite or gmail.modify,<br/>mail.move = Mail.ReadWrite, Microsoft only, calendar.write inert)
+    Note over Reg: READ caps → always<br/>WRITE caps → flag AND (mail.move: HOOT_MAIL_MOVE_FOLDERS non-empty)<br/>AND scope granted AND not over-scoped<br/>(scopes per HOOT_PROVIDER: mail.mark = Mail.ReadWrite or gmail.modify,<br/>mail.move = Mail.ReadWrite or gmail.modify, calendar.write inert)
     Reg-->>Srv: capabilities
-    Note over Srv: factories_for(config.provider): microsoft → mail/calendar/mail_mark/mail_move,<br/>google → gmail/gcal/gmail_mark, ToolDeps holds only that provider's client
+    Note over Srv: factories_for(config.provider): microsoft → mail/calendar/mail_mark/mail_move,<br/>google → gmail/gcal/gmail_mark/gmail_move, ToolDeps holds only that provider's client
     loop each ToolSpec
         Srv->>Srv: _check_spec (kind, Envelope for content, extra=forbid, write annotations) → add_tool
     end

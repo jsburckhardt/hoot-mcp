@@ -170,8 +170,8 @@ def test_http_client_calls_limited_to_get_post_aclose() -> None:
         for n in ast.walk(tree)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "post"
     ]
-    assert len(posts) == 1
-    assert {kw.arg for kw in posts[0].keywords} == {"content", "headers"}
+    assert len(posts) == 2  # mark (UNREAD) and move (#60), both guarded
+    assert all({kw.arg for kw in post.keywords} == {"content", "headers"} for post in posts)
 
 
 # --- configured calendars (#55) -------------------------------------------------

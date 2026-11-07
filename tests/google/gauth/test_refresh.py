@@ -11,7 +11,7 @@ import pytest
 import hoot.auth as auth
 import hoot.google.oauth as oauth
 from hoot.auth.errors import AuthError
-from hoot.config import GMAIL_MODIFY
+from hoot.config import GMAIL_MODIFY, GMAIL_READONLY
 
 from .fakes import (
     ACCESS,
@@ -271,9 +271,26 @@ def test_status_calendar_write_inert(mem_keyring: MemoryKeyring) -> None:
     assert "no effect" in warning
 
 
-def test_status_mail_move_not_available_for_google(mem_keyring: MemoryKeyring) -> None:
-    # ADR-20261107-mail-move: no Google scopes, so the flag is inert on Google.
-    mem_keyring.store[(SERVICE, KEY)] = entry()
-    (warning,) = auth.status(gconfig(allow_mail_move=True)).warnings
-    assert "HOOT_ALLOW_MAIL_MOVE" in warning and "no effect" in warning
+def test_status_mail_move_on_google(mem_keyring: MemoryKeyring) -> None:
+    # ADR-20261107-mail-move Amendments (#60): Gmail move uses gmail.modify.
+    mem_keyring.store[(SERVICE, KEY)] = entry()  # read-only grant
+    move = gconfig(allow_mail_move=True, mail_move_folders=("ole",))
+    (warning,) = auth.status(move).warnings
+    assert "HOOT_ALLOW_MAIL_MOVE" in warning and "move_messages" in warning
+    assert "gmail.modify is not granted" in warning and "hoot login --provider google" in warning
+    # Flag without folders: unavailable, read-only scopes requested.
+    (empty,) = auth.status(gconfig(allow_mail_move=True)).warnings
+    assert "HOOT_MAIL_MOVE_FOLDERS is empty" in empty
     assert auth.request_scopes(gconfig(allow_mail_move=True)) == auth.request_scopes(gconfig())
+    # Move-only, mark-only and both request exactly gmail.modify (never gmail.readonly too).
+    mark = gconfig(allow_mail_mark=True)
+    both = gconfig(allow_mail_mark=True, allow_mail_move=True, mail_move_folders=("ole",))
+    for cfg in (move, mark, both):
+        assert GMAIL_MODIFY in auth.request_scopes(cfg)
+        assert GMAIL_READONLY not in auth.request_scopes(cfg)
+    assert auth.request_scopes(move) == auth.request_scopes(mark) == auth.request_scopes(both)
+    # Granted gmail.modify with move only: not over-scoped, the send warning shows.
+    mem_keyring.store[(SERVICE, KEY)] = entry(scope=MODIFY_SCOPE)
+    warnings = auth.status(move).warnings
+    assert not any("exceed" in w for w in warnings)
+    assert any("SENDING" in w and "move_messages" in w for w in warnings)

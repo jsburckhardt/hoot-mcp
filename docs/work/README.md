@@ -29,3 +29,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261102-expired-scopes](20261102-expired-scopes/) | Granted scopes lost after access-token expiry | [#48](https://github.com/jsburckhardt/hoot-mcp/issues/48) | [#49](https://github.com/jsburckhardt/hoot-mcp/pull/49) |
 | [20261103-google-calendars](20261103-google-calendars/) | Google: read configured non-primary calendars (v0.5) | [#55](https://github.com/jsburckhardt/hoot-mcp/issues/55) | [#56](https://github.com/jsburckhardt/hoot-mcp/pull/56) |
 | [20261107-mail-move](20261107-mail-move/) | Opt-in move_messages to configured folders (v0.6) | [#58](https://github.com/jsburckhardt/hoot-mcp/issues/58) | TBD |
+| [20261107-gmail-move](20261107-gmail-move/) | Gmail move_messages to configured labels (v0.6) | [#60](https://github.com/jsburckhardt/hoot-mcp/issues/60) | TBD |
