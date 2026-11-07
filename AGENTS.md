@@ -66,7 +66,7 @@ Never commit the client ID, tokens or any real mail/calendar data; recorded fixt
 - Code layout (each module is owned by one core-component; see its "Owns paths"):
   `src/hoot/{cli.py, config.py, logging.py, server.py, auth/, graph/, google/, tools/, content/}`
   (`google/`: `client.py` + `validation.py` → CC-google-client, `oauth.py` + `loopback.py` → CC-google-auth;
-  Google tools `tools/{gmail,gmail_mark,gcal}.py` → CC-tool-registry; opt-in Microsoft writes
+  Google tools `tools/{gmail,gmail_mark,gmail_move,gcal}.py` → CC-tool-registry; opt-in Microsoft writes
   `tools/{mail_mark,mail_move}.py` → CC-tool-registry).
   Tests mirror under `tests/`.
 - **Every PR that adds/removes a module, ADR or CC updates `llms.txt`, this layout, and the owning CC's
