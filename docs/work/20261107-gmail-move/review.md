@@ -14,3 +14,6 @@ Status: done
 | 8 | `mail_mark_granted` name misleading for move | New `hoot.google.oauth.gmail_modify_granted` (used in status); `mail_mark_granted` kept as compat alias; docstring in `auth.core` notes it also gates move |
 
 AGENTS.md untouched.
+
+## Round 2
+No blockers/majors; all round-1 resolutions verified (ASCII-only matching + name filter, shared name→id map in client and guard, `Label_[0-9]+` shape, docs).
