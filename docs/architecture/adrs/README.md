@@ -21,3 +21,4 @@
 | [ADR-20261029-mail-mark](ADR-20261029-mail-mark.md) | Opt-in `mark_read` via `Mail.ReadWrite` | Accepted | 2026-10-29 |
 | [ADR-20261102-google-provider](ADR-20261102-google-provider.md) | Google (Gmail + Calendar) as a second provider per server | Accepted | 2026-11-02 |
 | [ADR-20261102-google-oauth](ADR-20261102-google-oauth.md) | Google sign-in via loopback + PKCE on httpx2, tokens in keyring | Accepted | 2026-11-02 |
+| [ADR-20261107-mail-move](ADR-20261107-mail-move.md) | Opt-in `move_messages` to owner-configured folders | Accepted | 2026-11-07 |

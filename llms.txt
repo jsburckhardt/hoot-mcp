@@ -30,9 +30,10 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [ADR-20261026-stdio-transport](docs/architecture/adrs/ADR-20261026-stdio-transport.md): stdio transport only
 - [ADR-20261027-risk-tiered-review](docs/architecture/adrs/ADR-20261027-risk-tiered-review.md): Risk-tiered review and merge
 - [ADR-20261028-multi-account](docs/architecture/adrs/ADR-20261028-multi-account.md): Named accounts (`--account`), one server instance per account via `HOOT_ACCOUNT`
-- [ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md): Opt-in `mark_read` (`HOOT_ALLOW_MAIL_MARK` + `Mail.ReadWrite`), the only write (one typed PATCH)
+- [ADR-20261029-mail-mark](docs/architecture/adrs/ADR-20261029-mail-mark.md): Opt-in `mark_read` (`HOOT_ALLOW_MAIL_MARK` + `Mail.ReadWrite`), one typed PATCH
 - [ADR-20261102-google-provider](docs/architecture/adrs/ADR-20261102-google-provider.md): Google (Gmail + Calendar) as a second provider per server (`HOOT_PROVIDER`)
 - [ADR-20261102-google-oauth](docs/architecture/adrs/ADR-20261102-google-oauth.md): Google sign-in via loopback + PKCE on httpx2 (0 new deps), tokens in keyring
+- [ADR-20261107-mail-move](docs/architecture/adrs/ADR-20261107-mail-move.md): Opt-in `move_messages` (`HOOT_ALLOW_MAIL_MOVE` + `HOOT_MAIL_MOVE_FOLDERS` allowlist + `Mail.ReadWrite`, Microsoft only), one typed move POST
 - [ADR-20261026-supply-chain-pinning](docs/architecture/adrs/ADR-20261026-supply-chain-pinning.md): Pin everything and update deliberately
 - [ADR-20261026-untrusted-content](docs/architecture/adrs/ADR-20261026-untrusted-content.md): Treat mail and calendar content as untrusted data
 
@@ -61,11 +62,11 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/config.py](src/hoot/config.py): typed env config, capabilities → scopes (CC-config)
 - [src/hoot/logging.py](src/hoot/logging.py): stderr logging + redaction (CC-logging)
 - [src/hoot/auth/](src/hoot/auth/): provider dispatch, MSAL device-code login, keyring token cache, silent token acquisition (CC-auth)
-- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH), typed Query, validation, errors, 10 MiB response cap shared with Google (CC-graph-client)
+- [src/hoot/graph/](src/hoot/graph/): async Graph client (GET + one typed mark-read PATCH + one typed move POST, transport write guard), typed Query (incl. folder `display_name` lookup), validation, errors, 10 MiB response cap shared with Google (CC-graph-client)
 - [src/hoot/google/](src/hoot/google/): `client.py` async Gmail/Calendar client (typed GETs + one guarded modify POST; calendar GETs only for ids configured in `HOOT_GOOGLE_CALENDARS`), `validation.py` id rules (CC-google-client); `oauth.py` loopback + PKCE login, refresh, revoke and `loopback.py` 127.0.0.1 listener (CC-google-auth)
 - [src/hoot/content/](src/hoot/content/): untrusted-content sanitiser and envelope (CC-sanitiser)
 - [src/hoot/server.py](src/hoot/server.py): stdio MCP server; `build_server` is the only tool registration point (CC-tool-registry)
-- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `calendar.py` (read-only calendar tools); Google: `gmail.py`, `gmail_mark.py`, `gcal.py` (same tool names, `HOOT_PROVIDER=google`; calendar tools merge the configured calendars) (CC-tool-registry)
+- [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `mail_move.py` (opt-in `move_messages` into `HOOT_MAIL_MOVE_FOLDERS`, Microsoft only), `calendar.py` (read-only calendar tools); Google: `gmail.py`, `gmail_mark.py`, `gcal.py` (same tool names, `HOOT_PROVIDER=google`; calendar tools merge the configured calendars) (CC-tool-registry)
 - [tests/](tests/): pytest, deterministic, no network; Graph and Google fixtures in [tests/fixtures/](tests/fixtures/); end-to-end Google test [tests/test_google_e2e.py](tests/test_google_e2e.py) (CC-fixtures)
 - [scripts/record_fixture.py](scripts/record_fixture.py): scrub a live Graph payload (stdin) into a fixture (stdout); `just record-fixture`
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies

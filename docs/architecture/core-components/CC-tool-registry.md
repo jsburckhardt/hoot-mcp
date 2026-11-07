@@ -2,8 +2,8 @@
 
 - **Status:** Accepted
 - **Type:** component
-- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**` (incl. Google tools `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py`
-- **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack, ADR-20261029-mail-mark
+- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**` (incl. `tools/mail_move.py`; Google tools `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py`
+- **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack, ADR-20261029-mail-mark, ADR-20261107-mail-move
 
 ## Purpose
 The only place tools are defined and registered with the MCP server, gated by capabilities.
@@ -20,9 +20,10 @@ New work touches this component if it:
 - MUST route user content through CC-sanitiser: `content=True` specs carry an `Envelope`-typed output field built by `hoot.content.envelope`
 - MUST set `extra="forbid"` on input models; `ToolSpec.kind` MUST equal its capability's kind
 - MUST give write tools MCP `annotations` with `read_only_hint=False` (checked by `build_server`)
-- MUST NOT send any non-GET request except `GraphClient.set_message_read` from `mark_read` (enforced at runtime by
-  the Graph client's transport write guard, CC-graph-client; `tests/tools/test_mail_mark.py` calling every registered
-  tool through a recording transport is a smoke test only)
+- MUST NOT send any non-GET request except `GraphClient.set_message_read` from `mark_read` and
+  `GraphClient.move_message` from `move_messages` (enforced at runtime by the Graph client's transport write guard,
+  CC-graph-client; `tests/tools/test_mail_mark.py` / `test_mail_move.py` calling every registered tool through a
+  recording transport are smoke tests only)
 - `ToolSpec.as_function` publishes each input field with its constraints/description (`Annotated[type, *metadata,
   Field(...)]`), so the MCP input schema matches the model (e.g. `minItems`/`maxItems`/`uniqueItems`; schema-contract test)
 - MUST NOT write to stdout outside the protocol
@@ -108,6 +109,22 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
   when it expires → `error`/`timeout` (no further requests). `error` ≠ unchanged: the outcome is unknown. Logs INFO
   `mark_read changed N message(s)` (count only, never ids). Flag + consent but over-scoped → tool absent, one WARNING.
 
+## Mail move tool (`mail.move`, #58, ADR-20261107-mail-move)
+`hoot.tools.mail_move.mail_move_tools(deps)` — factory (`require_deps`, `require_graph`; Microsoft only). One tool,
+`Kind.WRITE`, `content=False`:
+- `move_messages(ids: list[str] 1..50 unique, folder: str 1..64)` — `folder` must equal (casefold) one of
+  `Config.mail_move_folders`, else `ToolError` **before any request**; ids checked by `mail_mark.check_write_ids`
+  (strict `validate_write_id` + uniqueness) before any request. Then the configured name is resolved once:
+  `GraphClient.get("/me/mailFolders", Query(top=2, select=(id, displayName), display_name=name))`; exactly one
+  top-level folder whose `displayName` equals the name (casefold), no nextLink, and an id passing `validate_write_id`,
+  else `ToolError` (never created; `auth_required` → sign-in error). Then sequentially
+  `GraphClient.move_message(id, folder_id)`.
+  Output `{results: [{id, status: ok|not_found|error, error_code, new_id}], moved: <ok count>}` in input order;
+  `new_id` (validated) only on `ok`; no other Graph data. Same auth-lost / `MOVE_DEADLINE_S` (60 s) handling as
+  `mark_read`. Annotations: `readOnlyHint=false`, `destructiveHint=false`, `idempotentHint=false`,
+  `openWorldHint=true`. Description lists the configured folder names. Logs INFO `move_messages moved N message(s)`
+  only (no ids, no folder names).
+
 ## Calendar tools (`calendar.read`, #9)
 `hoot.tools.calendar.calendar_tools(deps)` — factory; `require_deps(deps)` (anything but `ToolDeps` → `TypeError`).
 All three are `Kind.READ`, `content=True`, need only `Calendars.Read`.
@@ -175,6 +192,13 @@ Contract + gating tests; `just test`.
   `make_deps` passes the configured ids to `GoogleClient(calendar_ids=...)`. The schema parity test asserts
   identical mail schemas and superset calendar schemas. `tests/test_google_e2e.py` adds a two-calendar run
   through the real client + guard (fixture `calendar/events_page_secondary.json`).
+
+- 2026-11-07 (#58, ADR-20261107-mail-move): `Capability(..., list_attr=None, list_env=None)` — a write capability
+  may require a non-empty `Config` list (`mail.move`: `mail_move_folders` / `HOOT_MAIL_MOVE_FOLDERS`).
+  `select_capabilities` order for writes: provider has scopes → flag on → required list non-empty (else one
+  WARNING naming the flag and the list variable) → in `enabled_capabilities` → scopes granted (else WARNING) → not
+  over-scoped (else WARNING). `mail.move` has Microsoft scopes/factories only. New module `tools/mail_move.py`;
+  `mail_mark._check_ids` is now public `check_write_ids` (shared by both write tools).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

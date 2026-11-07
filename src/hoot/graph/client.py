@@ -34,10 +34,15 @@ MAX_LIMIT: Final = 100
 DEFAULT_MAX_PAGES: Final = 10
 DEFAULT_DEADLINE_S: Final = 60.0
 _TIMEZONE_RE: Final = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
-# The only non-GET request hoot may send (ADR-20261029-mail-mark), enforced by _WriteGuard.
+# The only non-GET requests hoot may send, enforced by _WriteGuard: the mark PATCH
+# (ADR-20261029-mail-mark) and the move POST (ADR-20261107-mail-move).
 WRITE_URL_RE: Final = re.compile(
     r"https://graph\.microsoft\.com/v1\.0/me/messages/[A-Za-z0-9_\-=+]+"
 )
+MOVE_URL_RE: Final = re.compile(
+    r"https://graph\.microsoft\.com/v1\.0/me/messages/[A-Za-z0-9_\-=+]+/move"
+)
+_WRITE_ID_BODY_RE: Final = re.compile(r"[A-Za-z0-9_\-=+]{1,512}")
 
 TokenProvider = Callable[[], Awaitable[str]]
 Sleep = Callable[[float], Awaitable[None]]
@@ -119,28 +124,50 @@ def is_allowed_next_link(link: object) -> bool:
     )
 
 
-def check_request(method: str, url: str, body: bytes) -> None:
-    """Production write guard: raise unless the request is an allowed GET or the mark PATCH.
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """``json.loads`` hook: a repeated key makes the body invalid (ValueError)."""
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate key")
+    return data
 
-    GET: only ``https://graph.microsoft.com/v1.0/...`` with no body. Any other method:
-    only ``PATCH`` to ``WRITE_URL_RE`` (no query/fragment) with body exactly
-    ``{"isRead": <bool>}``. Runs in the transport, so it holds for every request the
-    client sends, whatever code path built it.
+
+def check_request(method: str, url: str, body: bytes) -> None:
+    """Production write guard: raise unless the request is an allowed GET, the mark PATCH
+    or the move POST.
+
+    GET: only ``https://graph.microsoft.com/v1.0/...`` with no body. ``PATCH``: only to
+    ``WRITE_URL_RE`` (no query/fragment) with body exactly ``{"isRead": <bool>}``.
+    ``POST``: only to ``MOVE_URL_RE`` (no query/fragment) with body exactly
+    ``{"destinationId": <write id>}``. Nothing else. Runs in the transport, so it holds
+    for every request the client sends, whatever code path built it.
     """
     if method == "GET":
         if url.startswith(GRAPH_BASE_URL + "/") and not body:
             return
         raise WriteGuardError
-    if method != "PATCH" or WRITE_URL_RE.fullmatch(url) is None:
+    if method == "PATCH" and WRITE_URL_RE.fullmatch(url) is not None:
+        key = "isRead"
+    elif method == "POST" and MOVE_URL_RE.fullmatch(url) is not None:
+        key = "destinationId"
+    else:
         raise WriteGuardError
     try:
-        data = json.loads(body)
+        data = json.loads(body, object_pairs_hook=_unique_keys)
     except (ValueError, UnicodeDecodeError):
         raise WriteGuardError from None
-    if not (
-        isinstance(data, dict) and list(data) == ["isRead"] and isinstance(data["isRead"], bool)
-    ):
+    if not (isinstance(data, dict) and list(data) == [key]):
         raise WriteGuardError
+    value = data[key]
+    if key == "isRead" and isinstance(value, bool):
+        return
+    if (
+        key == "destinationId"
+        and isinstance(value, str)
+        and _WRITE_ID_BODY_RE.fullmatch(value) is not None
+    ):
+        return
+    raise WriteGuardError
 
 
 class WriteGuardError(GraphError):
@@ -170,7 +197,8 @@ class _WriteGuard(httpx2.AsyncBaseTransport):
 
 
 class GraphClient:
-    """Minimal async Graph client: GET with paging, one typed PATCH, bounded retries."""
+    """Minimal async Graph client: GET with paging, one typed PATCH, one typed POST
+    (move), bounded retries."""
 
     def __init__(
         self,
@@ -237,10 +265,22 @@ class GraphClient:
         headers = {"Authorization": f"Bearer {await self._token()}"}
         return await self._http.patch(url, json={"isRead": is_read}, headers=headers)
 
+    async def _send_move(self, url: str, folder_id: str) -> Any:
+        """The dedicated move POST; body built here from a validated folder id only."""
+        headers = {"Authorization": f"Bearer {await self._token()}"}
+        return await self._http.post(url, json={"destinationId": folder_id}, headers=headers)
+
     async def _with_retries(
-        self, send: Callable[[], Awaitable[httpx2.Response]], *, write: bool
+        self,
+        send: Callable[[], Awaitable[httpx2.Response]],
+        *,
+        write: bool,
+        retry_statuses: frozenset[int] = frozenset({429, 503}),
     ) -> httpx2.Response:
-        """Send with bounded 429/503 retries; returns a 2xx response or raises GraphError."""
+        """Send with bounded retries on ``retry_statuses`` (429/503 by default).
+
+        Returns a 2xx response or raises GraphError.
+        """
         attempt = 0
         while True:
             # Token fetched per attempt so a refreshed token is used after throttling waits.
@@ -259,7 +299,7 @@ class GraphClient:
             status = response.status_code
             # PATCH {"isRead": b} is idempotent, but retry it only when Graph says when.
             retryable = not write or "retry-after" in response.headers
-            if status in (429, 503) and retryable and attempt < MAX_RETRIES:
+            if status in retry_statuses and retryable and attempt < MAX_RETRIES:
                 delay = _retry_after(response)
                 attempt += 1
                 _log.info("graph throttled (status %d), retry %d in %.1fs", status, attempt, delay)
@@ -330,6 +370,44 @@ class GraphClient:
         except TimeoutError:
             _log.warning("graph call exceeded deadline")
             raise GraphError("timeout") from None
+
+    async def move_message(self, message_id: str, folder_id: str) -> str:
+        """POST ``/me/messages/{id}/move`` with body exactly ``{"destinationId": folder_id}``.
+
+        ADR-20261107-mail-move. Both ids pass :func:`validate_write_id`. Returns the moved
+        message's NEW id (Graph assigns one), validated the same way; every other field of
+        the response is discarded. A missing/invalid new id raises ``graph_error`` (the
+        move may have happened). Not idempotent: retried only on 429 with ``Retry-After``
+        (throttled requests are rejected before processing), never on 503 or transport
+        errors/timeouts (outcome unknown).
+        """
+        segment = validate_write_id(message_id)
+        destination = validate_write_id(folder_id)
+        url = f"{GRAPH_BASE_URL}/me/messages/{segment}/move"
+        if MOVE_URL_RE.fullmatch(url) is None:  # pragma: no cover - validate_write_id
+            raise GraphError("invalid_input")
+        try:
+            async with asyncio.timeout(self._deadline):
+                response = await self._with_retries(
+                    lambda: self._send_move(url, destination),
+                    write=True,
+                    retry_statuses=frozenset({429}),
+                )
+                request_id = _request_id(response)
+                try:
+                    data = response.json()
+                except ValueError:
+                    data = None
+                finally:
+                    await response.aclose()
+        except TimeoutError:
+            _log.warning("graph call exceeded deadline")
+            raise GraphError("timeout") from None
+        new_id = data.get("id") if isinstance(data, dict) else None
+        try:
+            return validate_write_id(new_id)  # type: ignore[arg-type]
+        except GraphError:
+            raise GraphError("graph_error", request_id) from None
 
     async def paginate(
         self,

@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Type:** component
 - **Owns paths:** `src/hoot/auth/**`, `tests/auth/**`
-- **Related ADRs:** ADR-20261026-auth-token-storage, ADR-20261026-scope-capability-model, ADR-20261028-multi-account, ADR-20261029-mail-mark
+- **Related ADRs:** ADR-20261026-auth-token-storage, ADR-20261026-scope-capability-model, ADR-20261028-multi-account, ADR-20261029-mail-mark, ADR-20261107-mail-move
 
 ## Purpose
 Obtains and refreshes Graph access tokens for a personal account without plaintext persistence.
@@ -71,6 +71,10 @@ Fake MSAL app (replaces `core._build_app`) + in-memory keyring allowlisted per t
     (Microsoft account consent page / Google `myaccount.google.com/permissions`).
   - `AuthError(code, account=None, *, provider="microsoft", hint=None)`: the message names the provider and its
     login command; `hint` is a fixed key (e.g. the Google 7-day Testing expiry) — never server text.
+- 2026-11-07 (#58, ADR-20261107-mail-move): silent refresh drops BOTH `allow_mail_mark` and `allow_mail_move` when
+  the cache lacks `Mail.ReadWrite` (`MAIL_READWRITE_CAPS`); `status` warns per flagged write tool whose
+  `Mail.ReadWrite` is missing, and when `HOOT_ALLOW_MAIL_MOVE` is set with an empty `HOOT_MAIL_MOVE_FOLDERS`. Google
+  `status` warns that `HOOT_ALLOW_MAIL_MOVE` has no effect.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

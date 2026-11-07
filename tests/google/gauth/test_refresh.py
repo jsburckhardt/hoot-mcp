@@ -269,3 +269,11 @@ def test_status_calendar_write_inert(mem_keyring: MemoryKeyring) -> None:
     mem_keyring.store[(SERVICE, KEY)] = entry()
     (warning,) = auth.status(gconfig(allow_calendar_write=True)).warnings
     assert "no effect" in warning
+
+
+def test_status_mail_move_not_available_for_google(mem_keyring: MemoryKeyring) -> None:
+    # ADR-20261107-mail-move: no Google scopes, so the flag is inert on Google.
+    mem_keyring.store[(SERVICE, KEY)] = entry()
+    (warning,) = auth.status(gconfig(allow_mail_move=True)).warnings
+    assert "HOOT_ALLOW_MAIL_MOVE" in warning and "no effect" in warning
+    assert auth.request_scopes(gconfig(allow_mail_move=True)) == auth.request_scopes(gconfig())

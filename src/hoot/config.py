@@ -20,6 +20,8 @@ ENV_KEYRING_TIMEOUT = "HOOT_KEYRING_TIMEOUT"
 ENV_ALLOW_CALENDAR_WRITE = "HOOT_ALLOW_CALENDAR_WRITE"
 ENV_ACCOUNT = "HOOT_ACCOUNT"
 ENV_ALLOW_MAIL_MARK = "HOOT_ALLOW_MAIL_MARK"
+ENV_ALLOW_MAIL_MOVE = "HOOT_ALLOW_MAIL_MOVE"
+ENV_MAIL_MOVE_FOLDERS = "HOOT_MAIL_MOVE_FOLDERS"
 ENV_PROVIDER = "HOOT_PROVIDER"
 ENV_GOOGLE_CLIENT_ID = "HOOT_GOOGLE_CLIENT_ID"
 ENV_GOOGLE_CLIENT_SECRET = "HOOT_GOOGLE_CLIENT_SECRET"  # noqa: S105 - variable name
@@ -45,6 +47,7 @@ CAP_MAIL_READ = "mail.read"
 CAP_CALENDAR_READ = "calendar.read"
 CAP_CALENDAR_WRITE = "calendar.write"
 CAP_MAIL_MARK = "mail.mark"
+CAP_MAIL_MOVE = "mail.move"
 
 # ADR-20261026-scope-capability-model
 CAPABILITY_SCOPES: Mapping[str, str] = {
@@ -52,14 +55,19 @@ CAPABILITY_SCOPES: Mapping[str, str] = {
     CAP_CALENDAR_READ: "Calendars.Read",
     CAP_CALENDAR_WRITE: "Calendars.ReadWrite",
     CAP_MAIL_MARK: "Mail.ReadWrite",  # ADR-20261029-mail-mark: no narrower Graph scope
+    CAP_MAIL_MOVE: "Mail.ReadWrite",  # ADR-20261107-mail-move: same grant as mail.mark
 }
+# Capabilities whose Microsoft scope is ``Mail.ReadWrite`` (silent refresh and status
+# treat them alike: without that grant they are off until re-consent).
+MAIL_READWRITE_CAPS = frozenset({CAP_MAIL_MARK, CAP_MAIL_MOVE})
 # A scope that includes another one: when both would be requested, only the broader
 # one is (least privilege: one grant, not two). ``Mail.ReadWrite`` covers reading.
 SCOPE_IMPLIES: Mapping[str, str] = {"Mail.ReadWrite": "Mail.Read"}
 ALWAYS_SCOPES = frozenset({"offline_access"})
 
 # ADR-20261102-google-provider: same capabilities, Google scopes. ``calendar.write``
-# is never enabled (inert flag) but mapped so the table is total.
+# is never enabled (inert flag) but mapped so the table is total. ``mail.move`` has
+# no Google entry on purpose (ADR-20261107-mail-move): it is never enabled for Google.
 GOOGLE_CAPABILITY_SCOPES: Mapping[str, str] = {
     CAP_MAIL_READ: GMAIL_READONLY,
     CAP_CALENDAR_READ: CALENDAR_EVENTS_READONLY,
@@ -90,6 +98,13 @@ CALENDAR_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@.#_+\-]{0,253}")
 CALENDAR_ALIAS_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DEFAULT_CALENDAR_ID = "primary"
 MAX_CALENDARS = 10
+
+# HOOT_MAIL_MOVE_FOLDERS (ADR-20261107-mail-move): folder display names, 1-64 chars of
+# ASCII letters, digits, space, ``-``, ``_``, ``.``; no leading/trailing space. Never a
+# quote, so the OData literal built from it cannot break out (it is escaped anyway).
+# Unanchored on purpose: use ONLY with ``fullmatch``.
+MAIL_FOLDER_NAME_RE = re.compile(r"[A-Za-z0-9_.\-](?:[A-Za-z0-9 _.\-]{0,62}[A-Za-z0-9_.\-])?")
+MAX_MOVE_FOLDERS = 10
 
 _log = logging.getLogger(__name__)
 
@@ -122,6 +137,9 @@ class Config:
     keyring_timeout: float = DEFAULT_KEYRING_TIMEOUT
     allow_calendar_write: bool = False
     allow_mail_mark: bool = False
+    allow_mail_move: bool = False
+    # Destination allowlist for move_messages (HOOT_MAIL_MOVE_FOLDERS); Microsoft only.
+    mail_move_folders: tuple[str, ...] = ()
     account: str | None = None  # None = legacy/default keyring entry
     provider: str = PROVIDER_MICROSOFT
     google_client_id: str | None = None
@@ -247,6 +265,40 @@ def _parse_calendars(env: Mapping[str, str], provider: str) -> tuple[CalendarRef
     return parse_calendars(value)
 
 
+def parse_move_folders(value: str) -> tuple[str, ...]:
+    """Parse ``HOOT_MAIL_MOVE_FOLDERS``: comma-separated folder display names.
+
+    At most :data:`MAX_MOVE_FOLDERS`, each matching :data:`MAIL_FOLDER_NAME_RE`
+    (entries are NOT stripped), distinct case-insensitively. Errors name the variable
+    and entry position, never a value.
+    """
+    entries = value.split(",")
+    if len(entries) > MAX_MOVE_FOLDERS:
+        raise ConfigError(f"{ENV_MAIL_MOVE_FOLDERS} allows at most {MAX_MOVE_FOLDERS} folders")
+    seen: set[str] = set()
+    for pos, entry in enumerate(entries, start=1):
+        if MAIL_FOLDER_NAME_RE.fullmatch(entry) is None:
+            raise ConfigError(
+                f"{ENV_MAIL_MOVE_FOLDERS} entry {pos}: folder name must be 1-64 characters of "
+                "letters, digits, space, '-', '_' and '.', with no leading or trailing space"
+            )
+        key = entry.casefold()
+        if key in seen:
+            raise ConfigError(f"{ENV_MAIL_MOVE_FOLDERS} entry {pos}: duplicate folder name")
+        seen.add(key)
+    return tuple(entries)
+
+
+def _parse_move_folders(env: Mapping[str, str], provider: str) -> tuple[str, ...]:
+    value = _get(env, ENV_MAIL_MOVE_FOLDERS)
+    if value is None:
+        return ()
+    if provider != PROVIDER_MICROSOFT:
+        _log.warning("%s is set but ignored for provider %s", ENV_MAIL_MOVE_FOLDERS, provider)
+        return ()
+    return parse_move_folders(value)
+
+
 def _parse_timezone(env: Mapping[str, str]) -> str:
     value = _get(env, ENV_TIMEZONE)
     if value is None:
@@ -329,6 +381,8 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
         keyring_timeout=_parse_keyring_timeout(source),
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
         allow_mail_mark=_parse_flag(source, ENV_ALLOW_MAIL_MARK),
+        allow_mail_move=_parse_flag(source, ENV_ALLOW_MAIL_MOVE),
+        mail_move_folders=_parse_move_folders(source, provider),
         account=_parse_account(source) if parse_account else None,
         provider=provider,
         google_client_id=_parse_google_client_id(source),
@@ -338,7 +392,9 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
 
 
 def enabled_capabilities(config: Config) -> frozenset[str]:
-    """Capabilities enabled: reads always; ``mail.mark`` iff ``HOOT_ALLOW_MAIL_MARK``.
+    """Capabilities enabled: reads always; ``mail.mark`` iff ``HOOT_ALLOW_MAIL_MARK``;
+    ``mail.move`` iff ``HOOT_ALLOW_MAIL_MOVE`` AND provider microsoft AND a non-empty
+    ``HOOT_MAIL_MOVE_FOLDERS`` (ADR-20261107-mail-move; Google has no move scopes).
 
     ADR-20261026-scope-capability-model rule 7: ``HOOT_ALLOW_CALENDAR_WRITE`` is
     parsed and kept on ``Config`` but is inert, so ``calendar.write`` is never
@@ -347,6 +403,12 @@ def enabled_capabilities(config: Config) -> frozenset[str]:
     caps = {CAP_MAIL_READ, CAP_CALENDAR_READ}
     if config.allow_mail_mark:
         caps.add(CAP_MAIL_MARK)
+    if (
+        config.allow_mail_move
+        and config.provider == PROVIDER_MICROSOFT
+        and config.mail_move_folders
+    ):
+        caps.add(CAP_MAIL_MOVE)
     return frozenset(caps)
 
 

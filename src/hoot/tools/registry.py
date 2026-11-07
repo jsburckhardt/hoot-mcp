@@ -2,7 +2,8 @@
 
 ``CAPABILITIES`` maps capability -> flag, required scopes, read/write kind and
 tool factories. Mail (#8) and calendar (#9) add their factories here; the
-opt-in ``mail.mark`` write (#40, ADR-20261029-mail-mark) adds ``mark_read``.
+opt-in ``mail.mark`` write (#40, ADR-20261029-mail-mark) adds ``mark_read``;
+``mail.move`` (#58, ADR-20261107-mail-move, Microsoft only) adds ``move_messages``.
 Scopes and factories are keyed by provider (ADR-20261102-google-provider): a
 server registers only its own provider's tools; the gating rules are identical.
 """
@@ -19,8 +20,10 @@ from hoot.config import (
     CAP_CALENDAR_READ,
     CAP_CALENDAR_WRITE,
     CAP_MAIL_MARK,
+    CAP_MAIL_MOVE,
     CAP_MAIL_READ,
     CAPABILITY_SCOPES,
+    ENV_MAIL_MOVE_FOLDERS,
     GMAIL_MODIFY,
     GMAIL_READONLY,
     PROVIDER_GOOGLE,
@@ -36,6 +39,7 @@ from hoot.tools.gmail import gmail_tools
 from hoot.tools.gmail_mark import gmail_mark_tools
 from hoot.tools.mail import mail_tools
 from hoot.tools.mail_mark import mail_mark_tools
+from hoot.tools.mail_move import mail_move_tools
 
 _log = logging.getLogger(__name__)
 
@@ -69,6 +73,10 @@ class Capability:
         default_factory=lambda: MappingProxyType({})
     )
     """Tool factories per provider (``microsoft`` / ``google``)."""
+    list_attr: str | None = None
+    """``Config`` attribute of a required non-empty list (e.g. the move allowlist)."""
+    list_env: str | None = None
+    """Env var behind ``list_attr``, named in the WARNING when it is empty."""
 
     def scopes_for(self, provider: str) -> frozenset[str] | None:
         return self.scopes.get(provider)
@@ -119,6 +127,16 @@ CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
             config_attr="allow_mail_mark",
             factories=_per_provider((mail_mark_tools,), (gmail_mark_tools,)),
         ),
+        # ADR-20261107-mail-move: no Google scopes, so it cannot be enabled for Google.
+        CAP_MAIL_MOVE: Capability(
+            CAP_MAIL_MOVE,
+            Kind.WRITE,
+            MappingProxyType({PROVIDER_MICROSOFT: frozenset({CAPABILITY_SCOPES[CAP_MAIL_MOVE]})}),
+            config_attr="allow_mail_move",
+            factories=MappingProxyType({PROVIDER_MICROSOFT: (mail_move_tools,)}),
+            list_attr="mail_move_folders",
+            list_env=ENV_MAIL_MOVE_FOLDERS,
+        ),
     }
 )
 
@@ -143,7 +161,8 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
     Read: always (``Mail.ReadWrite``/``gmail.modify`` cover mail reads, so a
     mark-consented account still gets them). Write: iff enabled
     (``enabled_capabilities``) AND flag true AND the provider defines its scopes AND
-    they are granted AND granted scopes do not exceed
+    its required list (``list_attr``, e.g. ``HOOT_MAIL_MOVE_FOLDERS``) is non-empty
+    (else one WARNING) AND they are granted AND granted scopes do not exceed
     ``capability_scopes(enabled, provider)``. A flagged write whose scope is not
     granted logs one WARNING naming the re-consent command (account name only,
     never an address).
@@ -167,7 +186,12 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
             selected.append(cap)
             continue
         scopes = cap.scopes_for(provider)
-        if scopes is None or not (cap.name in enabled and cap.flag_on(config)):
+        if scopes is None or not cap.flag_on(config):
+            continue
+        if cap.list_attr is not None and not getattr(config, cap.list_attr):
+            _log.warning("%s is set but %s is empty; tools not registered.", cap.flag, cap.list_env)
+            continue
+        if cap.name not in enabled:
             continue
         if not {scope_key(s, provider) for s in scopes} <= granted:
             _log.warning(

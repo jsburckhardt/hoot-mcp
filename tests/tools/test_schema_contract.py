@@ -99,6 +99,27 @@ async def test_mark_read_schema_contract() -> None:
     assert "content" not in out["properties"]  # never message content
 
 
+@pytest.mark.anyio
+async def test_move_messages_schema_contract() -> None:
+    cfg = Config(allow_mail_move=True, mail_move_folders=("ole",))
+    granted = frozenset({"Mail.ReadWrite", "Calendars.Read", "offline_access"})
+    tools = {t.name: t for t in await build_server(cfg, granted, fake_deps(cfg)).list_tools()}
+    tool = tools["move_messages"]
+    ins, out = tool.input_schema, tool.output_schema
+    assert out is not None
+    assert ins.get("additionalProperties") is False
+    assert set(ins["properties"]) == {"ids", "folder"}
+    assert sorted(ins["required"]) == ["folder", "ids"]
+    ids = ins["properties"]["ids"]
+    assert (ids["minItems"], ids["maxItems"], ids["uniqueItems"]) == (1, 50, True)
+    good = {
+        "results": [{"id": "a", "status": "ok", "error_code": None, "new_id": "b"}],
+        "moved": 1,
+    }
+    jsonschema.validate(good, out)
+    assert set(out["properties"]) == {"results", "moved"}  # never message content
+
+
 # --- Google tools (AC-9): same names/schemas; real outputs validate ---------------
 
 GOOGLE_FIX = Path(__file__).resolve().parents[1] / "fixtures" / "google"

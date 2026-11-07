@@ -66,6 +66,12 @@ We will add capability **`mail.mark`**:
 - Turning the flag off later leaves `Mail.ReadWrite` consent in place: `hoot status` warns (excess
   scope) until the owner revokes consent and logs in again.
 
+## Amendments
+- 2026-11-07 (#58, ADR-20261107-mail-move): the mark PATCH is no longer the only non-GET request. The guard also
+  allows exactly `POST /v1.0/me/messages/{id}/move` with body `{"destinationId": <write id>}` (dedicated
+  `move_message`); JSON bodies with duplicate keys are rejected for both. `HOOT_ALLOW_MAIL_MOVE` shares the
+  `Mail.ReadWrite` grant; silent refresh and `hoot status` treat both flags alike.
+
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth, CC-graph-client
 - ADRs: ADR-20261026-scope-capability-model, ADR-20261028-multi-account, ADR-20261026-errors-logging

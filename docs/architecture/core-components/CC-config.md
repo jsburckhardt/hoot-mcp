@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Type:** component
 - **Owns paths:** `src/hoot/config.py`, `tests/test_config.py`
-- **Related ADRs:** ADR-20261026-scope-capability-model, ADR-20261026-auth-token-storage, ADR-20261028-multi-account, ADR-20261029-mail-mark
+- **Related ADRs:** ADR-20261026-scope-capability-model, ADR-20261026-auth-token-storage, ADR-20261028-multi-account, ADR-20261029-mail-mark, ADR-20261107-mail-move
 
 ## Purpose
 Single typed source of runtime settings from environment variables.
@@ -29,6 +29,16 @@ New work touches this component if it:
 
 ## Testing
 `just test` — `tests/test_config.py`
+
+## Amendments
+- 2026-11-07 (#58, ADR-20261107-mail-move): `HOOT_ALLOW_MAIL_MOVE` (`true`/`false` → `Config.allow_mail_move`) and
+  `HOOT_MAIL_MOVE_FOLDERS` → `Config.mail_move_folders: tuple[str, ...]` (default `()`): ≤`MAX_MOVE_FOLDERS` (10)
+  comma-separated entries, each fullmatching `MAIL_FOLDER_NAME_RE` (1–64 ASCII letters, digits, space, `-`, `_`,
+  `.`; no leading/trailing space; entries not trimmed), distinct by `casefold`; `parse_move_folders(value)` raises
+  `ConfigError` naming the variable and entry number only. Ignored with one WARNING for provider `google`.
+  `CAP_MAIL_MOVE = "mail.move"` → `Mail.ReadWrite` (Microsoft only; no `GOOGLE_CAPABILITY_SCOPES` entry);
+  `MAIL_READWRITE_CAPS = {mail.mark, mail.move}`. `enabled_capabilities` adds `mail.move` iff flag AND provider
+  `microsoft` AND non-empty folders.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

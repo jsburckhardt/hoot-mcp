@@ -21,8 +21,12 @@ from hoot.auth import store
 from hoot.auth.errors import AuthError
 from hoot.config import (
     CAP_MAIL_MARK,
+    CAP_MAIL_MOVE,
     CAPABILITY_SCOPES,
     ENV_ALLOW_MAIL_MARK,
+    ENV_ALLOW_MAIL_MOVE,
+    ENV_MAIL_MOVE_FOLDERS,
+    MAIL_READWRITE_CAPS,
     PROVIDER_GOOGLE,
     PROVIDER_MICROSOFT,
     Config,
@@ -91,11 +95,12 @@ def mail_mark_granted(granted: frozenset[str], provider: str = PROVIDER_MICROSOF
 def _silent_config(config: Config, granted: frozenset[str]) -> Config:
     """Config for silent refresh: never ask for a scope the cache was not granted.
 
-    With ``HOOT_ALLOW_MAIL_MARK`` set but no ``Mail.ReadWrite`` consent yet, refresh
-    with the read-only scopes so read tools keep working until re-login.
+    With ``HOOT_ALLOW_MAIL_MARK`` or ``HOOT_ALLOW_MAIL_MOVE`` set (both need
+    ``Mail.ReadWrite``, ``MAIL_READWRITE_CAPS``) but no ``Mail.ReadWrite`` consent yet,
+    refresh with the read-only scopes so read tools keep working until re-login.
     """
-    if config.allow_mail_mark and not mail_mark_granted(granted):
-        return replace(config, allow_mail_mark=False)
+    if enabled_capabilities(config) & MAIL_READWRITE_CAPS and not mail_mark_granted(granted):
+        return replace(config, allow_mail_mark=False, allow_mail_move=False)
     return config
 
 
@@ -423,12 +428,26 @@ def status(config: Config) -> AuthStatus:
             "HOOT_ALLOW_CALENDAR_WRITE is set but write tools are not available in v1; "
             "the flag has no effect."
         )
-    if config.allow_mail_mark and granted and not mail_mark_granted(granted):
-        login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
+    login_cmd = f"hoot login --account {config.account}" if config.account else "hoot login"
+    if config.allow_mail_move and not config.mail_move_folders:
         warnings.append(
-            f"{ENV_ALLOW_MAIL_MARK} is set but Mail.ReadWrite is not granted, so mark_read "
-            f"is unavailable; run `{login_cmd}` (with the flag set) to re-consent."
+            f"{ENV_ALLOW_MAIL_MOVE} is set but {ENV_MAIL_MOVE_FOLDERS} is empty, so "
+            "move_messages is unavailable."
         )
+    flagged = [
+        (env, tool)
+        for env, tool, on in (
+            (ENV_ALLOW_MAIL_MARK, "mark_read", config.allow_mail_mark),
+            (ENV_ALLOW_MAIL_MOVE, "move_messages", CAP_MAIL_MOVE in enabled_capabilities(config)),
+        )
+        if on
+    ]
+    if granted and not mail_mark_granted(granted):
+        for env, tool in flagged:
+            warnings.append(
+                f"{env} is set but Mail.ReadWrite is not granted, so {tool} "
+                f"is unavailable; run `{login_cmd}` (with the flag set) to re-consent."
+            )
     allowed = {s.lower() for s in capability_scopes(enabled_capabilities(config)) | RESERVED_SCOPES}
     excess = sorted(s for s in granted if s.lower() not in allowed)
     if excess:
