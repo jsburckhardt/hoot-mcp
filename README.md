@@ -359,12 +359,14 @@ HOOT_ALLOW_MAIL_MARK=true hoot login --provider google --account gmail
 
 Gmail has no folders, so a "move" **adds one of your configured labels and removes `INBOX`** in a single
 request; the message id does not change (`new_id` equals the id). A message that is not in the Inbox
-still gets the label. Same opt-in, tool name, inputs and outputs as
+still gets the label. Gmail shows the Inbox by **conversation**: the move changes only the given message,
+so if other messages of the same thread still have `INBOX`, the thread stays in the Inbox. Same opt-in, tool name, inputs and outputs as
 [on Outlook](#moving-mail-to-configured-folders-opt-in):
 
 1. Create the label in Gmail (e.g. `ole`). Only your own **user labels** can be targets — never Inbox,
    Spam, Trash or other system labels — and hoot never creates labels. The name is matched ignoring case
-   and must exist exactly once; nested labels (`a/b`) cannot be configured.
+   ASCII case and must exist exactly once; nested labels (`a/b`) and labels with non-ASCII names are
+   ignored/cannot be configured.
 2. Set `HOOT_ALLOW_MAIL_MOVE: "true"` and `HOOT_MAIL_MOVE_FOLDERS: "ole"` in that account's server `env`.
 3. Re-login **only if `gmail.modify` is not granted yet** (`hoot status --provider google --account gmail`
    lists it when `mark_read` was already enabled — then skip this step):
@@ -376,7 +378,8 @@ still gets the label. Same opt-in, tool name, inputs and outputs as
 It uses the same `gmail.modify` scope as `mark_read` (which **can also send mail**; see above). hoot itself
 can only send `POST …/messages/{id}/modify` with exactly `{"addLabelIds":["<label id>"],"removeLabelIds":["INBOX"]}`
 for a label id it looked up from your configured names (the transport guard blocks every other label and
-body). Undo in Gmail by moving the message back to Inbox.
+body; only `Label_<digits>` ids). The request is retried only on 429/503/rate-limit 403 **with**
+`Retry-After` (it is idempotent). Undo in Gmail by moving the message back to Inbox.
 
 ### Google calendars
 

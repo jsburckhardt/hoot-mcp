@@ -108,15 +108,24 @@ hide mail from the owner, so the destination must not be chosen by the agent.
   `POST users/me/messages/{hex}/modify`; the id does not change (`new_id` = input id); a message not in the Inbox
   still gets the label. (d) **Resolution:** `GoogleClient.resolve_move_label(name)` refuses names that are not
   configured (client constructed with `move_label_names`, no request), lists labels, and needs exactly one
-  `type == "user"` label whose name equals the configured name ignoring case (zero/multiple → `not_found` →
+  `type == "user"` label whose name fullmatches `MAIL_FOLDER_NAME_RE` and equals the configured name ignoring
+  **ASCII** case (not `casefold`, so homoglyphs such as the Kelvin sign or long s neither match nor create
+  ambiguity; non-matching names are ignored) (zero/multiple → `not_found` →
   fixed ToolError, nothing moved); labels are never created; system ids (`INBOX`, `SPAM`, `TRASH`, `UNREAD`,
   `STARRED`, `IMPORTANT`, `SENT`, `DRAFT`, `CHAT`, `CATEGORY_*`) never match. (e) **Guard:** besides the two mark
   bodies, `check_google_request` accepts that POST only with body byte-exactly
-  `{"addLabelIds":["<id>"],"removeLabelIds":["INBOX"]}` where `<id>` is in the client's resolved-id set (filled
-  only by `resolve_move_label` in this process, never from tool input) and is not a system id. Key order,
+  `{"addLabelIds":["<id>"],"removeLabelIds":["INBOX"]}` where `<id>` fullmatches `Label_[0-9]+`, is not a system
+  id, and is a **current** value of the client's name→id map (configured name → id of its latest resolution;
+  written only by `resolve_move_label` in this process, never from tool input; a re-resolve replaces the old id,
+  so a renamed label's id stops being accepted). Key order,
   whitespace, extra keys/ids, other remove ids and query strings are rejected. (f) Tool `tools/gmail_move.py`:
-  same name and input/output models as the Microsoft tool, same per-id statuses, 60 s budget, auth-lost
-  handling and counts-only logging as `mark_read`; logs the gmail.modify send warning at registration.
+  same name and input/output models as the Microsoft tool, same per-id statuses, 60 s budget for the moves (the
+  label lookup is bounded separately by the Google client's per-call deadline, as Amendment (e) for Graph),
+  auth-lost handling and counts-only logging as `mark_read`; logs the gmail.modify send warning at registration.
+  (g) **Retries:** unlike the Graph move (Decision: 429 with `Retry-After` only), the Gmail modify is idempotent
+  (adding a label / removing `INBOX` twice has the same result), so it uses the client's standard policy:
+  ≤3 retries on 429, 503 or rate-limit 403 **only when `Retry-After` is given**. (h) **Threads:** only the given
+  message changes; if other messages of its thread keep `INBOX`, the conversation stays visible in the Inbox.
   Residual risk: as Decision text, plus the token's `gmail.modify` breadth (T13); undo by removing the label and
   re-adding `INBOX` in Gmail.
 

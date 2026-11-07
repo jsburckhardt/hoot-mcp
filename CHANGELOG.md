@@ -19,15 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HOOT_MAIL_MOVE_FOLDERS` (Gmail **user-label** names) + `gmail.modify` (the `mark_read` grant; re-login with
   `--provider google` only if not granted yet). A move adds the configured label and removes `INBOX` in one
   request; ids do not change (`new_id` = id). Labels are resolved by name at call time (exactly one user label,
-  ignoring case), never created; system labels (Inbox, Spam, Trash, …) are never targets.
+  ignoring ASCII case; labels with non-ASCII/invalid names are ignored), never created; system labels (Inbox,
+  Spam, Trash, …) are never targets. Only the given message changes: a thread whose other messages keep
+  `INBOX` stays in the Inbox. The modify request is idempotent and retried (≤3) only on 429/503/rate-limit
+  403 **with** `Retry-After`; the label lookup is bounded by the client deadline, not the 60 s move budget.
 
 ### Security
 - Graph write guard additionally allows exactly `POST /v1.0/me/messages/{id}/move` with body
   `{"destinationId": <id>}` (no query, no other keys); JSON bodies with duplicate keys are now rejected
   for both writes. The move is retried only on 429 with `Retry-After` (not idempotent).
 - Google write guard additionally allows exactly `POST …/messages/{hex}/modify` with body
-  `{"addLabelIds":[<id>],"removeLabelIds":["INBOX"]}` where `<id>` is a non-system label id the client resolved
-  from the configured names in this process (never tool input). `hoot login --provider google` and `hoot serve`
+  `{"addLabelIds":[<id>],"removeLabelIds":["INBOX"]}` where `<id>` matches `Label_[0-9]+`, is not a system id and
+  is the **current** id the client resolved for a configured name in this process (a re-resolve replaces the old
+  id; never tool input). `hoot login --provider google` and `hoot serve`
   warn that `gmail.modify` can send mail whenever mark or move is enabled.
 
 ## [0.5.0] - 2026-11-03

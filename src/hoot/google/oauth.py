@@ -112,9 +112,14 @@ def request_scopes(config: Config) -> list[str]:
     return sorted(scopes)
 
 
-def mail_mark_granted(granted: frozenset[str]) -> bool:
-    """True if ``granted`` includes ``gmail.modify``."""
+def gmail_modify_granted(granted: frozenset[str]) -> bool:
+    """True if ``granted`` includes ``gmail.modify`` (needed by mark_read AND move_messages)."""
     return GOOGLE_CAPABILITY_SCOPES[CAP_MAIL_MARK] in granted
+
+
+def mail_mark_granted(granted: frozenset[str]) -> bool:
+    """Compatibility alias of :func:`gmail_modify_granted` (also gates move_messages)."""
+    return gmail_modify_granted(granted)
 
 
 def _b64url(data: bytes) -> str:
@@ -735,7 +740,7 @@ def status(config: Config) -> GoogleStatus:
             "move_messages is unavailable."
         )
     enabled = enabled_capabilities(config)
-    if granted and not mail_mark_granted(granted):
+    if granted and not gmail_modify_granted(granted):
         for env, tool, on in (
             (ENV_ALLOW_MAIL_MARK, "mark_read", CAP_MAIL_MARK in enabled),
             (ENV_ALLOW_MAIL_MOVE, "move_messages", CAP_MAIL_MOVE in enabled),
@@ -745,7 +750,7 @@ def status(config: Config) -> GoogleStatus:
                     f"{env} is set but gmail.modify is not granted, so {tool} is "
                     f"unavailable; run `{login_cmd}` (with the flag set) to re-consent."
                 )
-    if mail_mark_granted(granted):
+    if gmail_modify_granted(granted):
         warnings.append(MODIFY_WARNING)
     allowed = capability_scopes(enabled, PROVIDER_GOOGLE)
     excess = sorted(granted - allowed)

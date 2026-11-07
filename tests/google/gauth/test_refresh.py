@@ -227,6 +227,11 @@ def test_granted_scopes_from_stored_scope(mem_keyring: MemoryKeyring) -> None:
     assert not auth.mail_mark_granted(frozenset({"Mail.ReadWrite"}), "google")
     assert auth.mail_mark_granted(frozenset({"mail.readwrite"}))
     assert not auth.mail_mark_granted(frozenset({GMAIL_MODIFY}), "microsoft")
+    from hoot.google import oauth as goauth
+
+    assert goauth.gmail_modify_granted(frozenset({GMAIL_MODIFY}))
+    assert not goauth.gmail_modify_granted(frozenset({"Mail.ReadWrite"}))
+    assert goauth.mail_mark_granted is not goauth.gmail_modify_granted  # compat alias kept
 
 
 def test_status_signed_in(mem_keyring: MemoryKeyring) -> None:
