@@ -32,7 +32,7 @@ hide mail from the owner, so the destination must not be chosen by the agent.
    with a WARNING and `hoot status` says the flag has no effect. A Gmail equivalent (label add/remove) would be a
    separate issue and ADR.
 4. **Destination allowlist `HOOT_MAIL_MOVE_FOLDERS`.** Comma-separated display names; each entry 1–64 chars of
-   ASCII letters, digits, space, `-`, `_`, `.`, no leading/trailing space (entries are not trimmed), at most 10,
+   ASCII letters, digits, space, `-`, `_`, `.`, no leading/trailing space (each entry is stripped first, see Amendments), at most 10,
    distinct case-insensitively. Errors name the variable and entry position, never the value. ASCII only for now
    (a non-ASCII folder name needs a follow-up; it cannot be configured today).
 5. **Tool** `move_messages(ids: 1..50 unique, folder: str)`. `folder` must equal a configured name
@@ -84,6 +84,16 @@ hide mail from the owner, so the destination must not be chosen by the agent.
   into a configured folder, hiding them from the Inbox; hoot keeps no record of where they were. MCP clients
   SHOULD require user approval for `move_messages`. Message ids change on move: agents must use `new_id`.
 - `graph/client.py` and the guard stay high-risk-tier files (owner review).
+
+## Amendments
+- 2026-11-07 (#58, review round 1): (a) `HOOT_MAIL_MOVE_FOLDERS` entries are now **stripped individually** before
+  validation (`" a , b "` → `("a", "b")`), replacing "entries are not trimmed" in Decision 4: the whole value was
+  already stripped, so first/last entries tolerated spaces that middle ones did not. Names still cannot start or
+  end with a space. (b) The `folder` input schema publishes the configured names as a JSON-schema `enum`;
+  validation stays case-insensitive (`casefold`). (c) A failed folder lookup (other than `auth_required`) raises a
+  fixed `folder lookup failed (<error_code>); no message was moved` — never Graph's text — and sends no POST.
+  (d) The guard's `destinationId` length bound is derived from `MAX_ID_LENGTH` (still 512). (e) The 60 s budget
+  covers the moves only; the folder lookup is bounded separately by the Graph client's per-call deadline.
 
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth, CC-graph-client

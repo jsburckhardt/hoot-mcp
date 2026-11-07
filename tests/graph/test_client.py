@@ -777,6 +777,15 @@ def test_guard_rejects_move_variants(method: str, url: str, body: bytes) -> None
         check_request(method, url, body)
 
 
+def test_guard_move_body_id_length_follows_max_id_length() -> None:
+    from hoot.graph.validation import MAX_ID_LENGTH
+
+    check_request("POST", MOVE_URL, json.dumps({"destinationId": "a" * MAX_ID_LENGTH}).encode())
+    too_long = json.dumps({"destinationId": "a" * (MAX_ID_LENGTH + 1)}).encode()
+    with pytest.raises(WriteGuardError):
+        check_request("POST", MOVE_URL, too_long)
+
+
 def test_guard_allows_graph_get() -> None:
     check_request("GET", f"{GRAPH_BASE_URL}/me/messages?%24top=5", b"")
 

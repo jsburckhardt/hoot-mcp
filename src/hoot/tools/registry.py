@@ -188,7 +188,14 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
         scopes = cap.scopes_for(provider)
         if scopes is None or not cap.flag_on(config):
             continue
-        if cap.list_attr is not None and not getattr(config, cap.list_attr):
+        # Flag set but its required list empty (today only mail.move, Microsoft only:
+        # ``scopes is None`` above already skips Google). This is the server-start log;
+        # ``hoot status`` reports the same misconfiguration separately on its own output.
+        if (
+            cap.list_attr is not None
+            and provider == PROVIDER_MICROSOFT
+            and not getattr(config, cap.list_attr)
+        ):
             _log.warning("%s is set but %s is empty; tools not registered.", cap.flag, cap.list_env)
             continue
         if cap.name not in enabled:

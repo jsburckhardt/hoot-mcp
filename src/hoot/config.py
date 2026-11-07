@@ -100,7 +100,8 @@ DEFAULT_CALENDAR_ID = "primary"
 MAX_CALENDARS = 10
 
 # HOOT_MAIL_MOVE_FOLDERS (ADR-20261107-mail-move): folder display names, 1-64 chars of
-# ASCII letters, digits, space, ``-``, ``_``, ``.``; no leading/trailing space. Never a
+# ASCII letters, digits, space, ``-``, ``_``, ``.``; no leading/trailing space (entries
+# are stripped before matching, ``parse_move_folders``). Never a
 # quote, so the OData literal built from it cannot break out (it is escaped anyway).
 # Unanchored on purpose: use ONLY with ``fullmatch``.
 MAIL_FOLDER_NAME_RE = re.compile(r"[A-Za-z0-9_.\-](?:[A-Za-z0-9 _.\-]{0,62}[A-Za-z0-9_.\-])?")
@@ -268,11 +269,12 @@ def _parse_calendars(env: Mapping[str, str], provider: str) -> tuple[CalendarRef
 def parse_move_folders(value: str) -> tuple[str, ...]:
     """Parse ``HOOT_MAIL_MOVE_FOLDERS``: comma-separated folder display names.
 
-    At most :data:`MAX_MOVE_FOLDERS`, each matching :data:`MAIL_FOLDER_NAME_RE`
-    (entries are NOT stripped), distinct case-insensitively. Errors name the variable
-    and entry position, never a value.
+    At most :data:`MAX_MOVE_FOLDERS`; each entry is stripped of surrounding whitespace
+    (so ``"a, b"`` and ``" a ,b "`` both give ``("a", "b")``; every entry is treated the
+    same, first/last included), then must match :data:`MAIL_FOLDER_NAME_RE` and be
+    distinct case-insensitively. Errors name the variable and entry position, never a value.
     """
-    entries = value.split(",")
+    entries = [entry.strip() for entry in value.split(",")]
     if len(entries) > MAX_MOVE_FOLDERS:
         raise ConfigError(f"{ENV_MAIL_MOVE_FOLDERS} allows at most {MAX_MOVE_FOLDERS} folders")
     seen: set[str] = set()

@@ -99,7 +99,10 @@ def _silent_config(config: Config, granted: frozenset[str]) -> Config:
     ``Mail.ReadWrite``, ``MAIL_READWRITE_CAPS``) but no ``Mail.ReadWrite`` consent yet,
     refresh with the read-only scopes so read tools keep working until re-login.
     """
-    if enabled_capabilities(config) & MAIL_READWRITE_CAPS and not mail_mark_granted(granted):
+    # Microsoft-only path (Google refresh lives in hoot.google.oauth): say so explicitly.
+    if enabled_capabilities(config) & MAIL_READWRITE_CAPS and not mail_mark_granted(
+        granted, provider=PROVIDER_MICROSOFT
+    ):
         return replace(config, allow_mail_mark=False, allow_mail_move=False)
     return config
 

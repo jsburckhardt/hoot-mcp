@@ -117,7 +117,10 @@ field; ids/dates/booleans/counts are top-level. List envelope keys are `"<index>
   (strict `validate_write_id` + uniqueness) before any request. Then the configured name is resolved once:
   `GraphClient.get("/me/mailFolders", Query(top=2, select=(id, displayName), display_name=name))`; exactly one
   top-level folder whose `displayName` equals the name (casefold), no nextLink, and an id passing `validate_write_id`,
-  else `ToolError` (never created; `auth_required` → sign-in error). Then sequentially
+  else `ToolError` (never created; `auth_required` → sign-in error; any other `GraphError` → fixed
+  `folder lookup failed (<error_code>); no message was moved`, never Graph's text, no POST). The published input
+  schema lists the configured names as a `folder` `enum` (per-config input model); matching stays casefold.
+  Then sequentially
   `GraphClient.move_message(id, folder_id)`.
   Output `{results: [{id, status: ok|not_found|error, error_code, new_id}], moved: <ok count>}` in input order;
   `new_id` (validated) only on `ok`; no other Graph data. Same auth-lost / `MOVE_DEADLINE_S` (60 s) handling as

@@ -10,6 +10,7 @@ from hoot.config import (
     ConfigError,
     enabled_capabilities,
     load_config,
+    parse_move_folders,
     required_scopes,
 )
 
@@ -234,6 +235,10 @@ def test_mail_move_flag_and_folders_parsing() -> None:
     many = load_config({"HOOT_MAIL_MOVE_FOLDERS": "ole,Receipts 2026,a.b_c-d"})
     assert many.mail_move_folders == ("ole", "Receipts 2026", "a.b_c-d")
     assert load_config({"HOOT_MAIL_MOVE_FOLDERS": " ole "}).mail_move_folders == ("ole",)
+    # Every entry is stripped the same way (first, middle and last alike).
+    spaced = load_config({"HOOT_MAIL_MOVE_FOLDERS": " ole , Receipts 2026 ,x "})
+    assert spaced.mail_move_folders == ("ole", "Receipts 2026", "x")
+    assert parse_move_folders(" a ,b, c ") == ("a", "b", "c")
     ten = ",".join(f"f{i}" for i in range(10))
     assert len(load_config({"HOOT_MAIL_MOVE_FOLDERS": ten}).mail_move_folders) == 10
     assert len(load_config({"HOOT_MAIL_MOVE_FOLDERS": "x" * 64}).mail_move_folders[0]) == 64
@@ -247,8 +252,7 @@ def test_mail_move_flag_and_folders_parsing() -> None:
     [
         ("ole,", 2),
         (",ole", 1),
-        ("ole, s3cr3tname", 2),
-        ("ole ,s3cr3tname", 1),
+        ("ole, ,s3cr3tname", 2),
         ("ole,s3cr3t'name", 2),
         ("ole,s3cr3t/name", 2),
         ("ole,s3cr3t\tname", 2),

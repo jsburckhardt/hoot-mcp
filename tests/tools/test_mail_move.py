@@ -336,6 +336,79 @@ async def test_overall_deadline_marks_leftovers_timeout(monkeypatch: pytest.Monk
     assert len(posts) == 2
 
 
+async def _no_sleep(_s: float) -> None:
+    return None
+
+
+def _graph(handler: Any, deadline: float = 60.0) -> GraphClient:
+    async def token() -> str:
+        return "test-token"
+
+    return GraphClient(
+        token, "UTC", httpx2.MockTransport(handler), sleep=_no_sleep, deadline=deadline
+    )
+
+
+GRAPH_TEXT = "s3cr3t-graph-text"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("kind", "code"), [(500, "graph_error"), (429, "throttled"), ("timeout", "timeout")]
+)
+async def test_folder_lookup_failure_is_fixed_error_without_post(kind: Any, code: str) -> None:
+    requests: list[httpx2.Request] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if kind == "timeout":
+            await asyncio.sleep(5)
+        body = {"error": {"code": GRAPH_TEXT, "message": GRAPH_TEXT}}
+        return httpx2.Response(kind if isinstance(kind, int) else 200, json=body)
+
+    graph = _graph(handler, deadline=0.2)
+    async with Client(build_server(ON, RW, ToolDeps(graph=graph, config=ON))) as client:
+        result = await client.call_tool("move_messages", {"ids": [MSG], "folder": "ole"})
+    assert result.is_error
+    text = str(result.content)
+    assert f"folder lookup failed ({code}); no message was moved" in text
+    assert GRAPH_TEXT not in text and "Traceback" not in text
+    assert requests and all(r.method == "GET" for r in requests)
+
+
+@pytest.mark.anyio
+async def test_three_ids_middle_500_is_ok_error_ok() -> None:
+    rec = Rec({"boom1": 500})
+    result = await _call(rec, {"ids": [MSG, "boom1", "last1"], "folder": "ole"})
+    assert not result.is_error
+    out = result.structured_content
+    codes = [(r["status"], r["error_code"]) for r in out["results"]]
+    assert codes == [("ok", None), ("error", "graph_error"), ("ok", None)]
+    assert out["moved"] == 2
+    assert len(rec.posts) == 3
+
+
+@pytest.mark.anyio
+async def test_timeout_after_post_is_error_outcome_unknown() -> None:
+    posts: list[str] = []
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"value": [{"id": FOLDER_ID, "displayName": "ole"}]})
+        posts.append(request.url.path)
+        await asyncio.sleep(5)  # POST sent, no answer: outcome unknown
+        return httpx2.Response(201, json={"id": NEW_ID})
+
+    graph = _graph(handler, deadline=0.2)
+    async with Client(build_server(ON, RW, ToolDeps(graph=graph, config=ON))) as client:
+        result = await client.call_tool("move_messages", {"ids": [MSG], "folder": "ole"})
+    assert not result.is_error
+    (res,) = result.structured_content["results"]
+    assert (res["status"], res["error_code"], res["new_id"]) == ("error", "timeout", None)
+    assert result.structured_content["moved"] == 0
+    assert len(posts) == 1  # not retried
+
+
 @pytest.mark.anyio
 async def test_logs_count_only(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="hoot")

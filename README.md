@@ -518,7 +518,7 @@ the variable but never echoes its value.
 | `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
 | `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
 | `HOOT_ALLOW_MAIL_MOVE` | `false` | `true`/`false`. Microsoft only. Enables [`move_messages`](#moving-mail-to-configured-folders-opt-in) for this server's account (needs `Mail.ReadWrite` consent **and** `HOOT_MAIL_MOVE_FOLDERS`) |
-| `HOOT_MAIL_MOVE_FOLDERS` | — (none) | Microsoft only: comma-separated top-level folder names `move_messages` may move into, e.g. `ole` (max 10; 1–64 ASCII letters, digits, space, `-`, `_`, `.`; no spaces around commas; distinct ignoring case) |
+| `HOOT_MAIL_MOVE_FOLDERS` | — (none) | Microsoft only: comma-separated top-level folder names `move_messages` may move into, e.g. `ole` (max 10; 1–64 ASCII letters, digits, space, `-`, `_`, `.`; spaces around commas are ignored; distinct ignoring case) |
 | `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.6.0** (`hoot status` warns) |
 | `HOOT_PROVIDER` | `microsoft` | `microsoft` or `google`: which account type `hoot serve` (and, without `--provider`, `login`/`status`/`logout`) uses |
 | `HOOT_GOOGLE_CLIENT_ID` | — (required for google) | Desktop-app OAuth client ID, `<number>-<id>.apps.googleusercontent.com` |
@@ -609,7 +609,9 @@ with `HOOT_PROVIDER=google`).
 It returns a status per id (`ok`, `not_found`, `error`) and, for `ok`, the message's **new id** (Outlook
 assigns a new id on move; use it for later calls), never message content. `error` means the outcome is
 unknown — the message may or may not have moved. Moves are not retried except when Graph throttles with
-`Retry-After`. To undo, move the message back in Outlook. An agent following injected instructions
+`Retry-After`. One call has an overall 60 s budget for the moves; ids not done by then report
+`error`/`timeout` (`error`/`auth_required` if sign-in was lost midway). The folder lookup before the moves
+is bounded separately by the client's per-request deadline; if it fails, nothing is moved. To undo, move the message back in Outlook. An agent following injected instructions
 could move many messages out of your Inbox (hiding them), so **require client approval for
 `move_messages`**. The server logs (INFO) only how many messages moved.
 

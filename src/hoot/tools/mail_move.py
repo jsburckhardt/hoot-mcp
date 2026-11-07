@@ -56,8 +56,9 @@ class MoveResult(BaseModel):
     id: str = Field(description="The input id.")
     status: Literal["ok", "not_found", "error"] = Field(
         description="ok: moved; not_found: no such message; error: outcome unknown "
-        "(may or may not have moved; ids left when the call's deadline ran out or "
-        "sign-in was lost also report error)."
+        "(may or may not have moved). Ids not attempted because the call's deadline ran "
+        "out or sign-in was lost also report error, with error_code timeout or "
+        "auth_required respectively.",
     )
     error_code: ErrorCode | None = None
     new_id: str | None = Field(
@@ -72,7 +73,7 @@ class MoveMessagesOut(BaseModel):
 
 def _resolve_name(folder: str, allowed: tuple[str, ...]) -> str:
     """The configured name equal to ``folder`` (case-insensitive), else ToolError."""
-    key = folder.casefold() if isinstance(folder, str) else None
+    key = folder.casefold()  # pydantic guarantees str
     for name in allowed:
         if name.casefold() == key:
             return name
@@ -87,7 +88,8 @@ async def _folder_id(graph: GraphClient, name: str, account: str | None) -> str:
     except GraphError as exc:
         if exc.code == "auth_required":
             raise ToolError(auth_required_message(account)) from None
-        raise ToolError(exc.message) from None
+        # Fixed local text: only the closed ErrorCode, never Graph's/exception text.
+        raise ToolError(f"folder lookup failed ({exc.code}); no message was moved") from None
     value = page.get("value")
     items = value if isinstance(value, list) else []
     matches = [
@@ -113,6 +115,21 @@ def _make_tools(
     account: str | None = None,
     deadline: float | None = None,
 ) -> list[ToolSpec[Any, Any]]:
+    class FolderMoveIn(MoveMessagesIn):
+        """Per-config input model: publishes the allowlist as a JSON-schema enum.
+
+        Validation stays a plain ``str`` so matching remains case-insensitive
+        (``_resolve_name``); the enum only tells the agent the valid names.
+        """
+
+        folder: str = Field(
+            min_length=1,
+            max_length=MAX_FOLDER_NAME,
+            description="Destination folder name; must be one of the owner-configured "
+            "folders (matched ignoring case).",
+            json_schema_extra={"enum": list(folders)},
+        )
+
     async def move_one(message_id: str, folder_id: str) -> MoveResult:
         try:
             new_id = await graph.move_message(message_id, folder_id)
@@ -164,7 +181,7 @@ def _make_tools(
             "Returns per-id status and the new message id (ids change on move), never message "
             "content. status=error means the outcome is unknown (the message may or may not "
             "have moved), not unmoved.",
-            MoveMessagesIn,
+            FolderMoveIn,
             MoveMessagesOut,
             move_messages,
             CAP_MAIL_MOVE,

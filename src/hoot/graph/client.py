@@ -21,7 +21,7 @@ import httpx2
 from hoot.graph.errors import ErrorCode, GraphError
 from hoot.graph.limits import CappedTransport, ResponseTooLarge
 from hoot.graph.query import Query
-from hoot.graph.validation import validate_write_id
+from hoot.graph.validation import MAX_ID_LENGTH, validate_write_id
 
 GRAPH_HOST: Final = "graph.microsoft.com"
 GRAPH_BASE_URL: Final = f"https://{GRAPH_HOST}/v1.0"
@@ -42,7 +42,8 @@ WRITE_URL_RE: Final = re.compile(
 MOVE_URL_RE: Final = re.compile(
     r"https://graph\.microsoft\.com/v1\.0/me/messages/[A-Za-z0-9_\-=+]+/move"
 )
-_WRITE_ID_BODY_RE: Final = re.compile(r"[A-Za-z0-9_\-=+]{1,512}")
+# Same charset and length bound as validate_write_id (MAX_ID_LENGTH, single source).
+_WRITE_ID_BODY_RE: Final = re.compile(rf"[A-Za-z0-9_\-=+]{{1,{MAX_ID_LENGTH}}}")
 
 TokenProvider = Callable[[], Awaitable[str]]
 Sleep = Callable[[float], Awaitable[None]]

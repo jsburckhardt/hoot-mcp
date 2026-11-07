@@ -112,6 +112,16 @@ async def test_move_messages_schema_contract() -> None:
     assert sorted(ins["required"]) == ["folder", "ids"]
     ids = ins["properties"]["ids"]
     assert (ids["minItems"], ids["maxItems"], ids["uniqueItems"]) == (1, 50, True)
+    # B1: the owner allowlist is published as an enum (matching stays case-insensitive).
+    folder = ins["properties"]["folder"]
+    assert folder["enum"] == ["ole"]
+    assert (folder["type"], folder["minLength"], folder["maxLength"]) == ("string", 1, 64)
+    many = Config(allow_mail_move=True, mail_move_folders=("ole", "Receipts 2026"))
+    tools2 = {t.name: t for t in await build_server(many, granted, fake_deps(many)).list_tools()}
+    assert tools2["move_messages"].input_schema["properties"]["folder"]["enum"] == [
+        "ole",
+        "Receipts 2026",
+    ]
     good = {
         "results": [{"id": "a", "status": "ok", "error_code": None, "new_id": "b"}],
         "moved": 1,
