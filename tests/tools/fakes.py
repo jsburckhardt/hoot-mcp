@@ -17,6 +17,7 @@ from hoot.config import (
     CAP_CALENDAR_READ,
     CAP_CALENDAR_WRITE,
     CAP_MAIL_MARK,
+    CAP_MAIL_MOVE,
     CAP_MAIL_READ,
     PROVIDER_GOOGLE,
     PROVIDER_MICROSOFT,
@@ -28,7 +29,9 @@ from hoot.graph import GraphClient, GraphError
 from hoot.tools import CAPABILITIES, Capability, Kind, ToolSpec, registry
 from hoot.tools.deps import ToolDeps
 
-ALL_CAPS = frozenset({CAP_MAIL_READ, CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_MARK})
+ALL_CAPS = frozenset(
+    {CAP_MAIL_READ, CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_MARK, CAP_MAIL_MOVE}
+)
 
 
 def fake_deps(config: Config | None = None) -> ToolDeps:

@@ -40,6 +40,7 @@ from hoot.config import (
     CALENDAR_EVENTS_READONLY,
     CAP_MAIL_MARK,
     ENV_ALLOW_MAIL_MARK,
+    ENV_ALLOW_MAIL_MOVE,
     GMAIL_MODIFY,
     GMAIL_READONLY,
     GOOGLE_CAPABILITY_SCOPES,
@@ -723,6 +724,11 @@ def status(config: Config) -> GoogleStatus:
         warnings.append(
             "HOOT_ALLOW_CALENDAR_WRITE is set but write tools are not available in v1; "
             "the flag has no effect."
+        )
+    if config.allow_mail_move:  # ADR-20261107-mail-move: Microsoft only
+        warnings.append(
+            f"{ENV_ALLOW_MAIL_MOVE} is set but move_messages is not available for provider "
+            "google; the flag has no effect."
         )
     if config.allow_mail_mark and granted and not mail_mark_granted(granted):
         warnings.append(

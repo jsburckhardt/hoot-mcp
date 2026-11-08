@@ -316,7 +316,7 @@ def test_ast_no_other_http_stacks_or_dynamic_imports() -> None:
                 assert rel in HTTP_MODULES, rel
 
 
-def test_ast_http_client_calls_only_get_and_patch() -> None:
+def test_ast_http_client_calls_only_get_patch_and_one_post() -> None:
     tree = _trees()["graph/client.py"]
     calls = [
         n.func.attr
@@ -326,8 +326,17 @@ def test_ast_http_client_calls_only_get_and_patch() -> None:
         and isinstance(n.func.value, ast.Attribute)
         and n.func.value.attr == "_http"
     ]
-    assert sorted(calls) == ["aclose", "get", "patch"]
-    verbs = {"post", "put", "delete", "request", "send", "stream", "build_request"}
+    assert sorted(calls) == ["aclose", "get", "patch", "post"]
+    # The one post is the move (ADR-20261107-mail-move), only inside _send_move.
+    (send_move,) = [
+        n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_send_move"
+    ]
+    assert any(isinstance(n, ast.Attribute) and n.attr == "post" for n in ast.walk(send_move)), (
+        "post must be issued from _send_move"
+    )
+    posts = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "post"]
+    assert len(posts) == 1
+    verbs = {"put", "delete", "request", "send", "stream", "build_request"}
     attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not attrs & verbs, attrs & verbs
 

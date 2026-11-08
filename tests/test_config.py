@@ -10,6 +10,7 @@ from hoot.config import (
     ConfigError,
     enabled_capabilities,
     load_config,
+    parse_move_folders,
     required_scopes,
 )
 
@@ -221,6 +222,85 @@ def test_mail_mark_scopes_replace_mail_read() -> None:
     # Calendar write stays inert alongside the mail flag.
     both = Config(allow_mail_mark=True, allow_calendar_write=True)
     assert "calendar.write" not in enabled_capabilities(both)
+
+
+# --- mail.move (#58, ADR-20261107-mail-move) -------------------------------------
+
+
+def test_mail_move_flag_and_folders_parsing() -> None:
+    assert load_config({}).allow_mail_move is False
+    assert load_config({}).mail_move_folders == ()
+    cfg = load_config({"HOOT_ALLOW_MAIL_MOVE": "true", "HOOT_MAIL_MOVE_FOLDERS": "ole"})
+    assert cfg.allow_mail_move is True and cfg.mail_move_folders == ("ole",)
+    many = load_config({"HOOT_MAIL_MOVE_FOLDERS": "ole,Receipts 2026,a.b_c-d"})
+    assert many.mail_move_folders == ("ole", "Receipts 2026", "a.b_c-d")
+    assert load_config({"HOOT_MAIL_MOVE_FOLDERS": " ole "}).mail_move_folders == ("ole",)
+    # Every entry is stripped the same way (first, middle and last alike).
+    spaced = load_config({"HOOT_MAIL_MOVE_FOLDERS": " ole , Receipts 2026 ,x "})
+    assert spaced.mail_move_folders == ("ole", "Receipts 2026", "x")
+    assert parse_move_folders(" a ,b, c ") == ("a", "b", "c")
+    ten = ",".join(f"f{i}" for i in range(10))
+    assert len(load_config({"HOOT_MAIL_MOVE_FOLDERS": ten}).mail_move_folders) == 10
+    assert len(load_config({"HOOT_MAIL_MOVE_FOLDERS": "x" * 64}).mail_move_folders[0]) == 64
+    with pytest.raises(ConfigError, match="HOOT_ALLOW_MAIL_MOVE") as info:
+        load_config({"HOOT_ALLOW_MAIL_MOVE": "yes-s3cr3t"})
+    _assert_no_leak(info.value, "yes-s3cr3t")
+
+
+@pytest.mark.parametrize(
+    ("value", "pos"),
+    [
+        ("ole,", 2),
+        (",ole", 1),
+        ("ole, ,s3cr3tname", 2),
+        ("ole,s3cr3t'name", 2),
+        ("ole,s3cr3t/name", 2),
+        ("ole,s3cr3t\tname", 2),
+        ("ole,s3cr3tnämé", 2),
+        ("ole," + "s3cr3t" * 11, 2),
+        ("ole,OLE", 2),
+    ],
+)
+def test_mail_move_folders_rejected_with_position_no_value(value: str, pos: int) -> None:
+    with pytest.raises(ConfigError, match=f"HOOT_MAIL_MOVE_FOLDERS entry {pos}") as info:
+        load_config({"HOOT_MAIL_MOVE_FOLDERS": value})
+    _assert_no_leak(info.value, "s3cr3t")
+
+
+def test_mail_move_folders_at_most_ten() -> None:
+    with pytest.raises(ConfigError, match="HOOT_MAIL_MOVE_FOLDERS allows at most 10"):
+        load_config({"HOOT_MAIL_MOVE_FOLDERS": ",".join(f"f{i}" for i in range(11))})
+
+
+def test_mail_move_folders_ignored_for_google(caplog: pytest.LogCaptureFixture) -> None:
+    cfg = load_config(
+        {"HOOT_PROVIDER": "google", "HOOT_MAIL_MOVE_FOLDERS": "ole", "HOOT_ALLOW_MAIL_MOVE": "true"}
+    )
+    assert cfg.mail_move_folders == ()
+    assert "mail.move" not in enabled_capabilities(cfg)
+    assert any("HOOT_MAIL_MOVE_FOLDERS" in r.getMessage() for r in caplog.records)
+
+
+def test_mail_move_capability_and_scopes() -> None:
+    move = Config(allow_mail_move=True, mail_move_folders=("ole",))
+    assert enabled_capabilities(move) == {"mail.read", "calendar.read", "mail.move"}
+    assert required_scopes(enabled_capabilities(move)) == {
+        "Mail.ReadWrite",
+        "Calendars.Read",
+        "offline_access",
+    }
+    both = dataclasses.replace(move, allow_mail_mark=True)
+    assert enabled_capabilities(both) == {"mail.read", "calendar.read", "mail.mark", "mail.move"}
+    assert required_scopes(enabled_capabilities(both)) == required_scopes(
+        enabled_capabilities(move)
+    )
+    # Flag without folders, or folders without flag: not enabled, read-only scopes.
+    for cfg in (Config(allow_mail_move=True), Config(mail_move_folders=("ole",))):
+        assert "mail.move" not in enabled_capabilities(cfg)
+        assert "Mail.ReadWrite" not in required_scopes(enabled_capabilities(cfg))
+    # Google never enables it (no Google scope; capability_scopes would raise).
+    google = Config(provider="google", allow_mail_move=True, mail_move_folders=("ole",))
+    assert "mail.move" not in enabled_capabilities(google)
 
 
 # --- provider + Google (#42) ---------------------------------------------------------

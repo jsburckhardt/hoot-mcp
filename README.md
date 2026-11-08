@@ -3,8 +3,8 @@
 Small, auditable [MCP](https://modelcontextprotocol.io) server (stdio) that gives an AI agent
 **read-only by default** access to the mail and calendar of a **personal Microsoft account**
 (Outlook.com / Hotmail / Live, via Microsoft Graph) or a **Google account** (Gmail + Google
-Calendar, from v0.4.0). The one optional write — marking messages read/unread — is off unless you
-enable it per account.
+Calendar, from v0.4.0). The optional writes — marking messages read/unread and (Microsoft) moving
+messages into folders you configure — are off unless you enable them per account.
 
 ## Why
 
@@ -27,8 +27,9 @@ See the [threat model](docs/threat-model.md) for what this does and does not pro
 
 ## Status
 
-**v0.5.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup) (with [several Google calendars](#google-calendars));
-[multiple named accounts](#multiple-accounts); opt-in [`mark_read`](#marking-mail-as-read-opt-in) per account. Linux and macOS; Windows is not supported.
+**v0.6.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup) (with [several Google calendars](#google-calendars));
+[multiple named accounts](#multiple-accounts); opt-in [`mark_read`](#marking-mail-as-read-opt-in) and (Microsoft only)
+[`move_messages`](#moving-mail-to-configured-folders-opt-in) per account. Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
 
 ## Features
@@ -43,6 +44,7 @@ Calendar write (v2) is designed but not implemented; its flag is accepted and ha
 | `get_event` | Get one event including its body and attendees | `Calendars.Read` | `calendar.events.readonly` |
 | `search_events` | Find events by text within a date range | `Calendars.Read` | `calendar.events.readonly` |
 | `mark_read` (opt-in) | Mark up to 50 messages read/unread | `Mail.ReadWrite` | `gmail.modify` |
+| `move_messages` (opt-in) | Move up to 50 messages into a folder from `HOOT_MAIL_MOVE_FOLDERS` | `Mail.ReadWrite` | — (not available) |
 
 Google scopes are `https://www.googleapis.com/auth/…`; Google reads the primary calendar plus any
 [calendars you configure](#google-calendars) (`HOOT_GOOGLE_CALENDARS`); Microsoft reads the default calendar.
@@ -82,11 +84,11 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
 hash-enforced dependencies:
 
 ```sh
-gh release download v0.5.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.6.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c SHA256SUMS)
 uv venv ~/.local/share/hoot-mcp/venv --python 3.12
 VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
-VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.4.0-py3-none-any.whl
+VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.6.0-py3-none-any.whl
 ~/.local/share/hoot-mcp/venv/bin/hoot --version
 ```
 
@@ -515,7 +517,9 @@ the variable but never echoes its value.
 | `HOOT_KEYRING_TIMEOUT` | `5` | Seconds to wait for the keyring (0.5–60) |
 | `HOOT_ACCOUNT` | — (unnamed account) | Account `hoot serve` is bound to (see [Multiple accounts](#multiple-accounts)); `^[a-z0-9][a-z0-9-]{0,39}$` |
 | `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.5.0** (`hoot status` warns) |
+| `HOOT_ALLOW_MAIL_MOVE` | `false` | `true`/`false`. Microsoft only. Enables [`move_messages`](#moving-mail-to-configured-folders-opt-in) for this server's account (needs `Mail.ReadWrite` consent **and** `HOOT_MAIL_MOVE_FOLDERS`) |
+| `HOOT_MAIL_MOVE_FOLDERS` | — (none) | Microsoft only: comma-separated top-level folder names `move_messages` may move into, e.g. `ole` (max 10; 1–64 ASCII letters, digits, space, `-`, `_`, `.`; spaces around commas are ignored; distinct ignoring case) |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.6.0** (`hoot status` warns) |
 | `HOOT_PROVIDER` | `microsoft` | `microsoft` or `google`: which account type `hoot serve` (and, without `--provider`, `login`/`status`/`logout`) uses |
 | `HOOT_GOOGLE_CLIENT_ID` | — (required for google) | Desktop-app OAuth client ID, `<number>-<id>.apps.googleusercontent.com` |
 | `HOOT_GOOGLE_CLIENT_SECRET` | — (required for google) | Its client secret; never echoed or logged |
@@ -530,6 +534,7 @@ Flags accept only `true` or `false` (case-insensitive); anything else is a confi
 | `mail.read` | always | `Mail.Read` | `gmail.readonly` | list_folders, list_messages, get_message, search_messages | v1 (Google v0.4.0) |
 | `calendar.read` | always | `Calendars.Read` | `calendar.events.readonly` | list_events, get_event, search_events | v1 (Google v0.4.0; extra calendars v0.5.0) |
 | `mail.mark` | `HOOT_ALLOW_MAIL_MARK=true` **and** consented scope | `Mail.ReadWrite` (instead of `Mail.Read`) | `gmail.modify` (instead of `gmail.readonly`; **can send mail**) | mark_read | v0.3.0 (Google v0.4.0) |
+| `mail.move` | `HOOT_ALLOW_MAIL_MOVE=true` **and** non-empty `HOOT_MAIL_MOVE_FOLDERS` **and** consented scope | `Mail.ReadWrite` (instead of `Mail.Read`; same grant as `mail.mark`) | — (Microsoft only) | move_messages | v0.6.0 |
 | `calendar.write` | `HOOT_ALLOW_CALENDAR_WRITE=true` **and** consented `Calendars.ReadWrite` | `Calendars.ReadWrite` | — | create/update/delete event, respond to event | v2 (planned, Microsoft) |
 
 Microsoft also gets `offline_access` so hoot can refresh tokens silently; Google gets the same through
@@ -592,6 +597,43 @@ With the flag but without the consent, `mark_read` does not exist, the server lo
 consent at <https://account.live.com/consent/Manage> and run `hoot login --account work` again
 (`hoot status` warns about the leftover `Mail.ReadWrite` until then).
 
+### Moving mail to configured folders (opt-in)
+
+`move_messages(ids, folder)` moves up to 50 messages (ids from `list_messages`/`search_messages`) into
+**one of the folders you list in `HOOT_MAIL_MOVE_FOLDERS`** — never anywhere else: any other `folder`
+value (Inbox, Deleted Items, a folder id…) is refused before any request is sent. The name is matched
+ignoring case and looked up among your **top-level** mail folders (siblings of Inbox) on each call; if it
+is missing or ambiguous the call fails — hoot never creates folders. Microsoft only (not available
+with `HOOT_PROVIDER=google`).
+
+It returns a status per id (`ok`, `not_found`, `error`) and, for `ok`, the message's **new id** (Outlook
+assigns a new id on move; use it for later calls), never message content. `error` means the outcome is
+unknown — the message may or may not have moved. Moves are not retried except when Graph throttles with
+`Retry-After`. One call has an overall 60 s budget for the moves; ids not done by then report
+`error`/`timeout` (`error`/`auth_required` if sign-in was lost midway). The folder lookup before the moves
+is bounded separately by the client's per-request deadline; if it fails, nothing is moved. To undo, move the message back in Outlook. An agent following injected instructions
+could move many messages out of your Inbox (hiding them), so **require client approval for
+`move_messages`**. The server logs (INFO) only how many messages moved.
+
+It uses the same **`Mail.ReadWrite`** grant as `mark_read` (no narrower permission exists); hoot itself
+can only send `POST /me/messages/{id}/move` with `{"destinationId": <resolved folder id>}` besides the
+mark `PATCH` (the transport guard blocks everything else) ([ADR mail-move](docs/architecture/adrs/ADR-20261107-mail-move.md)).
+
+Per account:
+
+1. Create the folder (e.g. `ole`) at the top level of the mailbox in Outlook.
+2. Set `HOOT_ALLOW_MAIL_MOVE: "true"` and `HOOT_MAIL_MOVE_FOLDERS: "ole"` in that account's `mcp_servers` entry `env`.
+3. Re-consent **with both set** so `Mail.ReadWrite` is requested:
+   ```bash
+   HOOT_ALLOW_MAIL_MOVE=true HOOT_MAIL_MOVE_FOLDERS=ole hoot login --account work
+   hoot status --account work   # Granted scopes should list Mail.ReadWrite
+   ```
+   (Already consented `Mail.ReadWrite` for `mark_read`? Then no re-login is needed.)
+4. Add `move_messages` to the client's tool allowlist and restart the MCP client.
+
+With the flag but an empty `HOOT_MAIL_MOVE_FOLDERS`, or without the consent, `move_messages` does not
+exist and the server logs one warning; reading keeps working.
+
 ## How untrusted content is marked
 
 Mail and calendar text (subjects, names, addresses, bodies, locations, join URLs) is written by
@@ -651,8 +693,10 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 | `auth_required` — "Not signed in or session expired" | No tokens, a different `HOOT_CLIENT_ID` (Google: `HOOT_GOOGLE_CLIENT_ID`), or the refresh token expired or was revoked | Run `hoot login` (Google: `--provider google`) with the same client ID and `--account` the server uses, then restart the MCP client |
 | `configuration error: HOOT_TIMEZONE …` | Not a valid IANA name | Use names like `America/New_York`, not `EST` or `+10:00` |
 | Event times look shifted | `HOOT_TIMEZONE` unset (defaults to `UTC`) | Set `HOOT_TIMEZONE` in the MCP client's `env` |
+| No `move_messages` tool | `HOOT_ALLOW_MAIL_MOVE` or `HOOT_MAIL_MOVE_FOLDERS` missing in the server's `env`, `Mail.ReadWrite` not granted, or `HOOT_PROVIDER=google` (server log / `hoot status` warns) | See [Moving mail](#moving-mail-to-configured-folders-opt-in); re-run `hoot login --account NAME` with both set |
+| `move_messages`: folder not found exactly once | No top-level folder with that name (nested folders are not searched), or two match | Create/rename the folder at the top level in Outlook |
 | No `mark_read` tool | Flag missing in the server's `env`, or `Mail.ReadWrite` not granted (server log warns) | See [Marking mail as read](#marking-mail-as-read-opt-in); re-run `hoot login --account NAME` with the flag set, restart the client |
-| No calendar write tools | Expected in v0.5.0 | Calendar write is planned for v2 |
+| No calendar write tools | Expected in v0.6.0 | Calendar write is planned for v2 |
 | Google: "Access blocked" / `access_denied` / "Google hasn't verified this app" | App in *Testing* and your address is not a test user; or you clicked *Back to safety*; or the scopes are missing from Data access | Add yourself under **Audience → Test users** (or publish the app), then on the warning click **Advanced → Go to … (unsafe)**; check both APIs are enabled and the scopes are listed |
 | Google: `redirect_uri_mismatch` | The client is not a **Desktop app** (e.g. *Web application*) | Create a new client of type **Desktop app** and use its ID and secret |
 | Google: `auth_required` "… refresh token expired or revoked (apps in publishing status Testing expire after 7 days)" | `invalid_grant`: app in Testing (7-day expiry), access removed at myaccount.google.com, or password change | `hoot login --provider google --account NAME` again; publish the app to avoid weekly re-login |

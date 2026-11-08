@@ -5,7 +5,14 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from pydantic import BaseModel
 
-from hoot.config import CAP_CALENDAR_READ, CAP_CALENDAR_WRITE, CAP_MAIL_MARK, CAP_MAIL_READ, Config
+from hoot.config import (
+    CAP_CALENDAR_READ,
+    CAP_CALENDAR_WRITE,
+    CAP_MAIL_MARK,
+    CAP_MAIL_MOVE,
+    CAP_MAIL_READ,
+    Config,
+)
 from hoot.server import build_server
 from hoot.tools import CAPABILITIES, Kind, scope_key
 from hoot.tools.calendar import calendar_tools
@@ -40,6 +47,13 @@ def test_table_shape() -> None:
     assert CAPABILITIES[CAP_MAIL_MARK].flag == "HOOT_ALLOW_MAIL_MARK"
     assert CAPABILITIES[CAP_MAIL_MARK].scopes_for("microsoft") == frozenset({"Mail.ReadWrite"})
     assert CAPABILITIES[CAP_MAIL_MARK].factories_for("microsoft")
+    move = CAPABILITIES[CAP_MAIL_MOVE]
+    assert move.kind is Kind.WRITE
+    assert move.flag == "HOOT_ALLOW_MAIL_MOVE"
+    assert move.scopes_for("microsoft") == frozenset({"Mail.ReadWrite"})
+    assert move.scopes_for("google") is None  # ADR-20261107-mail-move: Microsoft only
+    assert move.factories_for("microsoft") and not move.factories_for("google")
+    assert move.list_attr == "mail_move_folders"
 
 
 def test_table_is_read_only() -> None:

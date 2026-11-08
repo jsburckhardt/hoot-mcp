@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-07
+
+### Added
+- Microsoft: opt-in `move_messages(ids, folder)` (#58, ADR-20261107-mail-move). Enabled per account by
+  `HOOT_ALLOW_MAIL_MOVE=true` plus a non-empty `HOOT_MAIL_MOVE_FOLDERS` (comma-separated top-level folder
+  names, max 10, strictly validated, never echoed) and `Mail.ReadWrite` consent (same grant as
+  `mark_read`; re-run `hoot login` with both set). Moves up to 50 messages into a configured folder only
+  (matched ignoring case, resolved by name at call time, never created); returns per-id status and the
+  new message id, never content. Not available for Google (`hoot status` warns; follow-up).
+
+### Security
+- Graph write guard additionally allows exactly `POST /v1.0/me/messages/{id}/move` with body
+  `{"destinationId": <id>}` (no query, no other keys); JSON bodies with duplicate keys are now rejected
+  for both writes. The move is retried only on 429 with `Retry-After` (not idempotent).
+
 ## [0.5.0] - 2026-11-03
 
 ### Added

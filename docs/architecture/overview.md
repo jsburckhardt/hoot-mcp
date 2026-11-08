@@ -15,7 +15,7 @@ flowchart LR
             Log["logging.py<br/>stderr + RedactionFilter<br/>CC-logging"]
             Srv["server.py<br/>build_server / run_stdio<br/>CC-tool-registry"]
             Reg["tools/registry.py<br/>CAPABILITIES, select_capabilities<br/>CC-tool-registry"]
-            Tools["tools/mail.py, tools/calendar.py<br/>ToolSpec handlers<br/>tools/_meta.py (metadata checks)"]
+            Tools["tools/mail.py, tools/calendar.py<br/>ToolSpec handlers<br/>tools/mail_mark.py, mail_move.py (opt-in writes)<br/>tools/_meta.py (metadata checks)"]
             Deps["tools/deps.py<br/>ToolDeps / make_deps"]
             San["content/sanitiser.py<br/>sanitise → wrap → Envelope<br/>CC-sanitiser"]
             Auth["auth/core.py<br/>MSAL device code, silent token<br/>CC-auth"]
@@ -91,7 +91,7 @@ sequenceDiagram
 
     User->>CLI: hoot login
     CLI->>Auth: login(config, prompt=stderr)
-    Auth->>Auth: request_scopes(config) → Mail.Read Calendars.Read<br/>(HOOT_ALLOW_MAIL_MARK: Mail.ReadWrite instead of Mail.Read)
+    Auth->>Auth: request_scopes(config) → Mail.Read Calendars.Read<br/>(HOOT_ALLOW_MAIL_MARK or MAIL_MOVE + folders: Mail.ReadWrite instead of Mail.Read)
     Auth->>Store: ensure_secure(timeout) (allowlist + reachable)
     Auth->>MSAL: initiate_device_flow(scopes) (fresh empty cache)
     MSAL->>AAD: device code request
@@ -162,15 +162,15 @@ sequenceDiagram
     CLI->>Srv: run_stdio(config, scopes, make_deps(config))
     Srv->>Srv: setup_logging (stderr, redaction)
     Srv->>Reg: select_capabilities(config, scopes)
-    Note over Reg: READ caps → always<br/>WRITE caps → flag AND scope granted AND not over-scoped<br/>(scopes per HOOT_PROVIDER: mail.mark = Mail.ReadWrite or gmail.modify,<br/>calendar.write inert)
+    Note over Reg: READ caps → always<br/>WRITE caps → flag AND (mail.move: HOOT_MAIL_MOVE_FOLDERS non-empty)<br/>AND scope granted AND not over-scoped<br/>(scopes per HOOT_PROVIDER: mail.mark = Mail.ReadWrite or gmail.modify,<br/>mail.move = Mail.ReadWrite, Microsoft only, calendar.write inert)
     Reg-->>Srv: capabilities
-    Note over Srv: factories_for(config.provider): microsoft → mail/calendar/mail_mark,<br/>google → gmail/gcal/gmail_mark, ToolDeps holds only that provider's client
+    Note over Srv: factories_for(config.provider): microsoft → mail/calendar/mail_mark/mail_move,<br/>google → gmail/gcal/gmail_mark, ToolDeps holds only that provider's client
     loop each ToolSpec
         Srv->>Srv: _check_spec (kind, Envelope for content, extra=forbid, write annotations) → add_tool
     end
     Srv->>Srv: lock add_tool / remove_tool
     Agent->>Srv: initialize, tools/list
-    Srv-->>Agent: fixed tool set (7 read tools, plus mark_read when opted in)
+    Srv-->>Agent: fixed tool set (7 read tools, plus mark_read / move_messages when opted in)
 ```
 
 ## Tool call: `get_message`
@@ -237,4 +237,28 @@ sequenceDiagram
         GC-->>Tool: ok / GraphError(code)
     end
     Tool-->>Agent: {results: [{id, status, error_code?}], updated} (no content)
+```
+
+## Tool call: `move_messages` (opt-in, Microsoft, ADR-20261107-mail-move)
+
+```mermaid
+sequenceDiagram
+    participant Agent as MCP client
+    participant Tool as tools.mail_move move_messages
+    participant GC as GraphClient (write guard)
+    participant Graph as graph.microsoft.com
+
+    Agent->>Tool: tools/call move_messages {ids (1..50), folder}
+    Tool->>Tool: folder in HOOT_MAIL_MOVE_FOLDERS (casefold), ids strict + unique (before any request)
+    Tool->>GC: get /me/mailFolders, Query(display_name=configured name, top=2)
+    GC->>Graph: GET /me/mailFolders?$filter=displayName eq 'name'
+    Graph-->>GC: value
+    GC-->>Tool: exactly one top-level match with a valid id, else ToolError (never created)
+    loop each id, sequential (60 s budget)
+        Tool->>GC: move_message(id, folder_id)
+        GC->>Graph: POST /me/messages/{id}/move body {"destinationId": folder_id}
+        Graph-->>GC: 201 {id: new id, ...} / 404 / error (retry only 429 + Retry-After)
+        GC-->>Tool: validated new id / GraphError(code)
+    end
+    Tool-->>Agent: {results: [{id, status, error_code?, new_id?}], moved} (no content)
 ```

@@ -64,6 +64,8 @@ forged state, wrong port/host/path, duplicate params, replay, timeout, `error=` 
     meanwhile (different refresh token or later expiry) it is kept and the fresh access token is only
     returned, not written. The lock stays per event loop (cross-process: last-writer-newer wins).
   - The CLI saves/restores the terminal mode of `/dev/tty` (fallback: stdin) around login.
+- 2026-11-07 (#58, ADR-20261107-mail-move): Google `status` warns that `HOOT_ALLOW_MAIL_MOVE` has no effect
+  (`mail.move` has no Google scopes and is never enabled for Google; request scopes unchanged).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

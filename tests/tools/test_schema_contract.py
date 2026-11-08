@@ -99,6 +99,37 @@ async def test_mark_read_schema_contract() -> None:
     assert "content" not in out["properties"]  # never message content
 
 
+@pytest.mark.anyio
+async def test_move_messages_schema_contract() -> None:
+    cfg = Config(allow_mail_move=True, mail_move_folders=("ole",))
+    granted = frozenset({"Mail.ReadWrite", "Calendars.Read", "offline_access"})
+    tools = {t.name: t for t in await build_server(cfg, granted, fake_deps(cfg)).list_tools()}
+    tool = tools["move_messages"]
+    ins, out = tool.input_schema, tool.output_schema
+    assert out is not None
+    assert ins.get("additionalProperties") is False
+    assert set(ins["properties"]) == {"ids", "folder"}
+    assert sorted(ins["required"]) == ["folder", "ids"]
+    ids = ins["properties"]["ids"]
+    assert (ids["minItems"], ids["maxItems"], ids["uniqueItems"]) == (1, 50, True)
+    # B1: the owner allowlist is published as an enum (matching stays case-insensitive).
+    folder = ins["properties"]["folder"]
+    assert folder["enum"] == ["ole"]
+    assert (folder["type"], folder["minLength"], folder["maxLength"]) == ("string", 1, 64)
+    many = Config(allow_mail_move=True, mail_move_folders=("ole", "Receipts 2026"))
+    tools2 = {t.name: t for t in await build_server(many, granted, fake_deps(many)).list_tools()}
+    assert tools2["move_messages"].input_schema["properties"]["folder"]["enum"] == [
+        "ole",
+        "Receipts 2026",
+    ]
+    good = {
+        "results": [{"id": "a", "status": "ok", "error_code": None, "new_id": "b"}],
+        "moved": 1,
+    }
+    jsonschema.validate(good, out)
+    assert set(out["properties"]) == {"results", "moved"}  # never message content
+
+
 # --- Google tools (AC-9): same names/schemas; real outputs validate ---------------
 
 GOOGLE_FIX = Path(__file__).resolve().parents[1] / "fixtures" / "google"

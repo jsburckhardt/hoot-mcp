@@ -61,7 +61,7 @@ class MarkReadOut(BaseModel):
     updated: int = Field(description="Number of ids with status ok.")
 
 
-def _check_ids(ids: list[str]) -> None:
+def check_write_ids(ids: list[str]) -> None:
     """Validate every id (strict write charset, no ``/``) and uniqueness before any request."""
     for value in ids:
         if not isinstance(value, str) or len(value) > MAX_ID_LENGTH:
@@ -88,7 +88,7 @@ def _make_tools(
 
     async def mark_read(inp: MarkReadIn) -> MarkReadOut:
         try:
-            _check_ids(inp.ids)
+            check_write_ids(inp.ids)
         except GraphError as exc:
             raise ToolError(exc.message) from None
         results: list[MarkResult] = []

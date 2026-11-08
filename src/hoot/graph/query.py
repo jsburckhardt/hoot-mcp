@@ -8,6 +8,7 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from typing import Any, Final
 
+from hoot.config import MAIL_FOLDER_NAME_RE
 from hoot.graph.errors import GraphError
 from hoot.graph.validation import search_term, validate_range
 
@@ -35,6 +36,9 @@ class Query:
     exclusive). Timestamps are rendered at full precision (``isoformat``, ``Z``;
     microseconds kept when present). The receivedDateTime clause is rendered first
     in ``$filter`` (Graph requires ``$orderby`` properties to lead ``$filter``).
+    ``display_name`` (folder lookup, ADR-20261107-mail-move) must match
+    ``MAIL_FOLDER_NAME_RE`` and becomes ``$filter=displayName eq '<name>'`` with single
+    quotes doubled (OData string literal); it cannot be combined with other filters.
     ``search`` cannot be combined with ``orderby`` or any filter
     (Graph rejects ``$search`` with ``$filter``/``$orderby`` on messages).
     """
@@ -48,6 +52,7 @@ class Query:
     is_read: bool | None = None
     received_before: datetime | None = None
     received_on_or_before: datetime | None = None
+    display_name: str | None = None
 
     def __post_init__(self) -> None:
         if self.top is not None and (
@@ -81,6 +86,15 @@ class Query:
             ):
                 raise GraphError("invalid_input")
         if self.received_before is not None and self.received_on_or_before is not None:
+            raise GraphError("invalid_input")
+        if self.display_name is not None and (
+            not isinstance(self.display_name, str)
+            or MAIL_FOLDER_NAME_RE.fullmatch(self.display_name) is None
+            or self.search is not None
+            or self.is_read is not None
+            or self.received_before is not None
+            or self.received_on_or_before is not None
+        ):
             raise GraphError("invalid_input")
         if self.search is not None and (
             self.orderby is not None
@@ -121,6 +135,9 @@ class Query:
             clauses.append(f"receivedDateTime le {utc_iso(self.received_on_or_before)}")
         if self.is_read is not None:
             clauses.append(f"isRead eq {'true' if self.is_read else 'false'}")
+        if self.display_name is not None:
+            literal = self.display_name.replace("'", "''")  # OData string-literal escape
+            clauses.append(f"displayName eq '{literal}'")
         if clauses:
             params["$filter"] = " and ".join(clauses)
         return params

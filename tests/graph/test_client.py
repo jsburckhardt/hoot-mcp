@@ -557,7 +557,158 @@ def test_set_message_read_retries_only_with_retry_after() -> None:
 
 def test_client_exposes_no_generic_write_method() -> None:
     public = {n for n in dir(GraphClient) if not n.startswith("_")}
-    assert public == {"aclose", "get", "paginate", "paginate_page", "set_message_read"}
+    assert public == {
+        "aclose",
+        "get",
+        "move_message",
+        "paginate",
+        "paginate_page",
+        "set_message_read",
+    }
+
+
+# --- move_message (ADR-20261107-mail-move) ---------------------------------------
+
+FOLDER = "AQMk-folder_1="
+NEW = "AAMk-new_1="
+
+
+async def _move(c: GraphClient, *a: Any) -> str:
+    async with c:
+        return await c.move_message(*a)
+
+
+def test_move_message_exact_request_and_returns_only_new_id() -> None:
+    rec = Recorder(httpx2.Response(201, json={"id": NEW, "subject": "secret subject"}))
+    assert run(_move(rec.client(), MSG, FOLDER)) == NEW
+    (req,) = rec.requests
+    assert req.method == "POST"
+    assert str(req.url) == f"{GRAPH_BASE_URL}/me/messages/{MSG}/move"
+    assert json.loads(req.content) == {"destinationId": FOLDER}
+    assert req.headers["content-type"] == "application/json"
+    assert req.headers["authorization"] == f"Bearer {TOKEN}"
+
+
+@pytest.mark.parametrize(
+    ("message_id", "folder_id"),
+    [
+        ("a/b", FOLDER),
+        ("../x", FOLDER),
+        ("", FOLDER),
+        (MSG, "a/b"),
+        (MSG, "a b"),
+        (MSG, "x?y"),
+        (MSG, ""),
+        (MSG, "x" * 513),
+        (MSG, None),
+        (None, FOLDER),
+    ],
+)
+def test_move_message_invalid_ids_send_nothing(message_id: Any, folder_id: Any) -> None:
+    rec = Recorder()
+    with pytest.raises(GraphError) as exc:
+        run(_move(rec.client(), message_id, folder_id))
+    assert exc.value.code == "invalid_input"
+    assert rec.requests == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(201, json={"subject": "x"}),
+        httpx2.Response(201, json={"id": "a/b"}),
+        httpx2.Response(201, json={"id": 7}),
+        httpx2.Response(201, json=["x"]),
+        httpx2.Response(201, content=b"not json"),
+    ],
+)
+def test_move_message_bad_new_id_is_graph_error(response: httpx2.Response) -> None:
+    rec = Recorder(response)
+    with pytest.raises(GraphError) as exc:
+        run(_move(rec.client(), MSG, FOLDER))
+    assert exc.value.code == "graph_error"
+    assert "a/b" not in str(exc.value)
+
+
+@pytest.mark.parametrize(("status", "code"), [(404, "not_found"), (403, "forbidden")])
+def test_move_message_error_mapping(status: int, code: str) -> None:
+    rec = Recorder(httpx2.Response(status, json={"error": {"message": "secret"}}))
+    with pytest.raises(GraphError) as exc:
+        run(_move(rec.client(), MSG, FOLDER))
+    assert exc.value.code == code
+    assert "secret" not in str(exc.value)
+
+
+def test_move_message_retries_only_429_with_retry_after() -> None:
+    rec = Recorder(
+        httpx2.Response(429, headers={"Retry-After": "2"}),
+        httpx2.Response(201, json={"id": NEW}),
+    )
+    assert run(_move(rec.client(), MSG, FOLDER)) == NEW
+    assert [r.method for r in rec.requests] == ["POST", "POST"]
+    assert rec.sleeps == [2.0]
+
+    for first in (
+        httpx2.Response(429),  # no Retry-After
+        httpx2.Response(503, headers={"Retry-After": "1"}),  # may have been processed
+    ):
+        rec = Recorder(first)
+        with pytest.raises(GraphError) as exc:
+            run(_move(rec.client(), MSG, FOLDER))
+        assert exc.value.code == "throttled"
+        assert len(rec.requests) == 1 and rec.sleeps == []
+
+
+def test_move_message_transport_error_not_retried() -> None:
+    calls: list[int] = []
+
+    def boom(request: httpx2.Request) -> httpx2.Response:
+        calls.append(1)
+        raise httpx2.ReadTimeout("t", request=request)
+
+    rec = Recorder(boom)
+    with pytest.raises(GraphError) as exc:
+        run(_move(rec.client(), MSG, FOLDER))
+    assert exc.value.code == "timeout"
+    assert len(calls) == 1
+
+
+# --- Query display_name (folder lookup) -----------------------------------------
+
+
+def test_query_display_name_renders_escaped_filter() -> None:
+    params = Query(top=2, display_name="Receipts 2026").to_params()
+    assert params["$filter"] == "displayName eq 'Receipts 2026'"
+
+
+@pytest.mark.parametrize(
+    "bad", ["", " ole", "ole ", "o'le", "a/b", "x" * 65, "ole\n", "ölé", 5, "a,b"]
+)
+def test_query_display_name_validated(bad: Any) -> None:
+    with pytest.raises(GraphError):
+        Query(display_name=bad)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"search": "x"},
+        {"is_read": True},
+        {"received_before": datetime(2026, 1, 1, tzinfo=UTC)},
+    ],
+)
+def test_query_display_name_not_combinable(extra: dict[str, Any]) -> None:
+    with pytest.raises(GraphError):
+        Query(display_name="ole", **extra)
+
+
+def test_query_display_name_quote_escaping_is_defensive(monkeypatch: pytest.MonkeyPatch) -> None:
+    import re
+
+    import hoot.graph.query as q
+
+    monkeypatch.setattr(q, "MAIL_FOLDER_NAME_RE", re.compile(r".+"))
+    assert Query(display_name="o'le").to_params()["$filter"] == "displayName eq 'o''le'"
 
 
 # --- transport write guard (production enforcement) ----------------------------
@@ -568,6 +719,71 @@ WRITE_URL = f"{GRAPH_BASE_URL}/me/messages/AAMk-ab+c_d="
 @pytest.mark.parametrize("value", [True, False])
 def test_guard_allows_exact_mark_patch(value: bool) -> None:
     check_request("PATCH", WRITE_URL, json.dumps({"isRead": value}).encode())
+
+
+MOVE_URL = f"{GRAPH_BASE_URL}/me/messages/AAMk-ab+c_d=/move"
+
+
+def test_guard_allows_exact_move_post() -> None:
+    check_request("POST", MOVE_URL, json.dumps({"destinationId": "AQMk-f_1="}).encode())
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body"),
+    [
+        *[(m, MOVE_URL, b'{"destinationId": "f1"}') for m in ("PATCH", "PUT", "DELETE", "post")],
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/abc/copy", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/abc", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/abc/move/x", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/a%2Fb/move", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/a/b/move", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages//move", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/mailFolders/abc/move", b'{"destinationId": "f1"}'),
+        (
+            "POST",
+            f"{GRAPH_BASE_URL}/me/mailFolders/abc/messages/x/move",
+            b'{"destinationId": "f1"}',
+        ),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/abc/move?x=1", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/messages/abc/move#f", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/users/u/messages/abc/move", b'{"destinationId": "f1"}'),
+        (
+            "POST",
+            "https://graph.microsoft.com/beta/me/messages/abc/move",
+            b'{"destinationId": "f1"}',
+        ),
+        ("POST", "https://evil.example/v1.0/me/messages/abc/move", b'{"destinationId": "f1"}'),
+        ("POST", f"{GRAPH_BASE_URL}/me/sendMail", b'{"destinationId": "f1"}'),
+        ("POST", MOVE_URL, b'{"destinationId": "f1", "x": 1}'),
+        ("POST", MOVE_URL, b'{"destinationId": "f1", "destinationId": "f2"}'),
+        ("POST", MOVE_URL, b'{"destinationId": "deleteditems/x"}'),
+        ("POST", MOVE_URL, b'{"destinationId": "a b"}'),
+        ("POST", MOVE_URL, b'{"destinationId": ""}'),
+        ("POST", MOVE_URL, b'{"destinationId": 1}'),
+        ("POST", MOVE_URL, b'{"destinationId": null}'),
+        ("POST", MOVE_URL, b'{"destinationId": ["f1"]}'),
+        ("POST", MOVE_URL, b'{"DestinationId": "f1"}'),
+        ("POST", MOVE_URL, b'{"isRead": true}'),
+        ("POST", MOVE_URL, b"{}"),
+        ("POST", MOVE_URL, b""),
+        ("POST", MOVE_URL, b"not json"),
+        ("POST", MOVE_URL, json.dumps({"destinationId": "x" * 513}).encode()),
+        ("PATCH", MOVE_URL, b'{"isRead": true}'),
+        ("PATCH", WRITE_URL, b'{"isRead": true, "isRead": false}'),
+    ],
+)
+def test_guard_rejects_move_variants(method: str, url: str, body: bytes) -> None:
+    with pytest.raises(WriteGuardError):
+        check_request(method, url, body)
+
+
+def test_guard_move_body_id_length_follows_max_id_length() -> None:
+    from hoot.graph.validation import MAX_ID_LENGTH
+
+    check_request("POST", MOVE_URL, json.dumps({"destinationId": "a" * MAX_ID_LENGTH}).encode())
+    too_long = json.dumps({"destinationId": "a" * (MAX_ID_LENGTH + 1)}).encode()
+    with pytest.raises(WriteGuardError):
+        check_request("POST", MOVE_URL, too_long)
 
 
 def test_guard_allows_graph_get() -> None:
@@ -613,6 +829,10 @@ def test_guard_rejects(method: str, url: str, body: bytes) -> None:
         ("PATCH", "/me/messages/abc", {"json": {"isRead": True, "importance": "high"}}),
         ("PATCH", "/me/messages/abc", {"json": {"isRead": True}, "params": {"x": "1"}}),
         ("PATCH", "/me/mailFolders/abc", {"json": {"isRead": True}}),
+        ("POST", "/me/messages/abc/move", {"json": {"destinationId": "f1", "x": 1}}),
+        ("POST", "/me/messages/abc/move", {"json": {"destinationId": "f1"}, "params": {"x": "1"}}),
+        ("POST", "/me/messages/abc/copy", {"json": {"destinationId": "f1"}}),
+        ("POST", "/me/mailFolders", {"json": {"displayName": "ole"}}),
     ],
 )
 def test_guard_blocks_before_sending_even_via_raw_http_client(

@@ -54,6 +54,10 @@ Rules:
   Rule 7 (calendar write inert) is unchanged.
 - 2026-11-02 (#42, proposed — ADR-20261102-google-provider): capabilities gain a per-provider scope column (Google: `gmail.readonly`, `calendar.events.readonly`, `gmail.modify` replacing `gmail.readonly` for `mail.mark`); rules 1–8 unchanged per provider. Takes effect when that ADR is Accepted.
 
+- 2026-11-07 (#58, ADR-20261107-mail-move): `mail.move` is the second Microsoft write capability (`Mail.ReadWrite`,
+  shared with `mail.mark`; no Google scopes). A write capability may also require non-empty configuration
+  (`HOOT_MAIL_MOVE_FOLDERS`): flag without it → not enabled (login scopes unchanged), tool absent, one WARNING.
+
 ## Related
 - Core-components: CC-tool-registry, CC-config, CC-auth
 - ADRs: ADR-20261026-auth-token-storage, ADR-20261029-mail-mark
