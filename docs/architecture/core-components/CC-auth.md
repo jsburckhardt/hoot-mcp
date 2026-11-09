@@ -75,6 +75,8 @@ Fake MSAL app (replaces `core._build_app`) + in-memory keyring allowlisted per t
   the cache lacks `Mail.ReadWrite` (`MAIL_READWRITE_CAPS`); `status` warns per flagged write tool whose
   `Mail.ReadWrite` is missing, and when `HOOT_ALLOW_MAIL_MOVE` is set with an empty `HOOT_MAIL_MOVE_FOLDERS`. Google
   `status` warns that `HOOT_ALLOW_MAIL_MOVE` has no effect.
+- 2026-11-07 (#60): superseded for Google — see CC-google-auth Amendments (#60). `hoot login --provider google`
+  prints the gmail.modify warning when `mail.mark` or `mail.move` is enabled (`MAIL_READWRITE_CAPS`).
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

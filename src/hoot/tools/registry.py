@@ -3,7 +3,7 @@
 ``CAPABILITIES`` maps capability -> flag, required scopes, read/write kind and
 tool factories. Mail (#8) and calendar (#9) add their factories here; the
 opt-in ``mail.mark`` write (#40, ADR-20261029-mail-mark) adds ``mark_read``;
-``mail.move`` (#58, ADR-20261107-mail-move, Microsoft only) adds ``move_messages``.
+``mail.move`` (#58/#60, ADR-20261107-mail-move) adds ``move_messages`` (Gmail: labels).
 Scopes and factories are keyed by provider (ADR-20261102-google-provider): a
 server registers only its own provider's tools; the gating rules are identical.
 """
@@ -37,6 +37,7 @@ from hoot.tools.calendar import calendar_tools
 from hoot.tools.gcal import gcal_tools
 from hoot.tools.gmail import gmail_tools
 from hoot.tools.gmail_mark import gmail_mark_tools
+from hoot.tools.gmail_move import gmail_move_tools
 from hoot.tools.mail import mail_tools
 from hoot.tools.mail_mark import mail_mark_tools
 from hoot.tools.mail_move import mail_move_tools
@@ -127,13 +128,13 @@ CAPABILITIES: Mapping[str, Capability] = MappingProxyType(
             config_attr="allow_mail_mark",
             factories=_per_provider((mail_mark_tools,), (gmail_mark_tools,)),
         ),
-        # ADR-20261107-mail-move: no Google scopes, so it cannot be enabled for Google.
+        # ADR-20261107-mail-move (+ Amendments #60: Gmail labels via gmail.modify).
         CAP_MAIL_MOVE: Capability(
             CAP_MAIL_MOVE,
             Kind.WRITE,
-            MappingProxyType({PROVIDER_MICROSOFT: frozenset({CAPABILITY_SCOPES[CAP_MAIL_MOVE]})}),
+            _per_provider(frozenset({CAPABILITY_SCOPES[CAP_MAIL_MOVE]}), frozenset({GMAIL_MODIFY})),
             config_attr="allow_mail_move",
-            factories=MappingProxyType({PROVIDER_MICROSOFT: (mail_move_tools,)}),
+            factories=_per_provider((mail_move_tools,), (gmail_move_tools,)),
             list_attr="mail_move_folders",
             list_env=ENV_MAIL_MOVE_FOLDERS,
         ),
@@ -188,14 +189,9 @@ def select_capabilities(config: Config, granted_scopes: frozenset[str]) -> list[
         scopes = cap.scopes_for(provider)
         if scopes is None or not cap.flag_on(config):
             continue
-        # Flag set but its required list empty (today only mail.move, Microsoft only:
-        # ``scopes is None`` above already skips Google). This is the server-start log;
-        # ``hoot status`` reports the same misconfiguration separately on its own output.
-        if (
-            cap.list_attr is not None
-            and provider == PROVIDER_MICROSOFT
-            and not getattr(config, cap.list_attr)
-        ):
+        # Flag set but its required list empty (today only mail.move). This is the
+        # server-start log; ``hoot status`` reports the same misconfiguration separately.
+        if cap.list_attr is not None and not getattr(config, cap.list_attr):
             _log.warning("%s is set but %s is empty; tools not registered.", cap.flag, cap.list_env)
             continue
         if cap.name not in enabled:

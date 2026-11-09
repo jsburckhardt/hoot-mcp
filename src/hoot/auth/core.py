@@ -83,6 +83,8 @@ def mail_mark_granted(granted: frozenset[str], provider: str = PROVIDER_MICROSOF
     """True if ``granted`` includes the ``mail.mark`` scope of ``provider``.
 
     Microsoft: ``Mail.ReadWrite`` (normalised, any case); Google: exactly ``gmail.modify``.
+    The same scope also gates ``move_messages`` (mail.move) on both providers; the name
+    is historical (Google side: :func:`hoot.google.oauth.gmail_modify_granted`).
     """
     if provider == PROVIDER_GOOGLE:
         from hoot.google import oauth

@@ -301,6 +301,13 @@ class FakeGoogleClient(GoogleClient):
     async def set_message_unread(self, message_id: str, unread: bool) -> None:
         self._hit("set_message_unread", message_id, message_id=message_id, unread=unread)
 
+    async def resolve_move_label(self, name: str) -> str:
+        self._hit("resolve_move_label", name, label_name=name)
+        return "Label_" + name.replace(" ", "_")
+
+    async def move_message(self, message_id: str, label_id: str) -> None:
+        self._hit("move_message", message_id, message_id=message_id, label_id=label_id)
+
     async def aclose(self) -> None:
         self.closed = True
 

@@ -66,13 +66,15 @@ SCOPE_IMPLIES: Mapping[str, str] = {"Mail.ReadWrite": "Mail.Read"}
 ALWAYS_SCOPES = frozenset({"offline_access"})
 
 # ADR-20261102-google-provider: same capabilities, Google scopes. ``calendar.write``
-# is never enabled (inert flag) but mapped so the table is total. ``mail.move`` has
-# no Google entry on purpose (ADR-20261107-mail-move): it is never enabled for Google.
+# is never enabled (inert flag) but mapped so the table is total. ``mail.mark`` and
+# ``mail.move`` share ``gmail.modify`` (ADR-20261107-mail-move, Amendments #60): no
+# narrower Gmail scope can add/remove labels.
 GOOGLE_CAPABILITY_SCOPES: Mapping[str, str] = {
     CAP_MAIL_READ: GMAIL_READONLY,
     CAP_CALENDAR_READ: CALENDAR_EVENTS_READONLY,
     CAP_CALENDAR_WRITE: CALENDAR_EVENTS,
     CAP_MAIL_MARK: GMAIL_MODIFY,  # D5: gmail.modify can also send mail
+    CAP_MAIL_MOVE: GMAIL_MODIFY,  # #60: label move = add user label, remove INBOX
 }
 GOOGLE_SCOPE_IMPLIES: Mapping[str, str] = {GMAIL_MODIFY: GMAIL_READONLY}
 GOOGLE_ALWAYS_SCOPES: frozenset[str] = frozenset()  # offline access is a URL parameter
@@ -139,7 +141,8 @@ class Config:
     allow_calendar_write: bool = False
     allow_mail_mark: bool = False
     allow_mail_move: bool = False
-    # Destination allowlist for move_messages (HOOT_MAIL_MOVE_FOLDERS); Microsoft only.
+    # Destination allowlist for move_messages (HOOT_MAIL_MOVE_FOLDERS): Microsoft folder
+    # names or Gmail user-label names.
     mail_move_folders: tuple[str, ...] = ()
     account: str | None = None  # None = legacy/default keyring entry
     provider: str = PROVIDER_MICROSOFT
@@ -291,14 +294,11 @@ def parse_move_folders(value: str) -> tuple[str, ...]:
     return tuple(entries)
 
 
-def _parse_move_folders(env: Mapping[str, str], provider: str) -> tuple[str, ...]:
+def _parse_move_folders(env: Mapping[str, str]) -> tuple[str, ...]:
     value = _get(env, ENV_MAIL_MOVE_FOLDERS)
     if value is None:
         return ()
-    if provider != PROVIDER_MICROSOFT:
-        _log.warning("%s is set but ignored for provider %s", ENV_MAIL_MOVE_FOLDERS, provider)
-        return ()
-    return parse_move_folders(value)
+    return parse_move_folders(value)  # Microsoft folder or Gmail user-label names (#60)
 
 
 def _parse_timezone(env: Mapping[str, str]) -> str:
@@ -384,7 +384,7 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
         allow_calendar_write=_parse_flag(source, ENV_ALLOW_CALENDAR_WRITE),
         allow_mail_mark=_parse_flag(source, ENV_ALLOW_MAIL_MARK),
         allow_mail_move=_parse_flag(source, ENV_ALLOW_MAIL_MOVE),
-        mail_move_folders=_parse_move_folders(source, provider),
+        mail_move_folders=_parse_move_folders(source),
         account=_parse_account(source) if parse_account else None,
         provider=provider,
         google_client_id=_parse_google_client_id(source),
@@ -395,8 +395,8 @@ def load_config(env: Mapping[str, str] | None = None, *, parse_account: bool = T
 
 def enabled_capabilities(config: Config) -> frozenset[str]:
     """Capabilities enabled: reads always; ``mail.mark`` iff ``HOOT_ALLOW_MAIL_MARK``;
-    ``mail.move`` iff ``HOOT_ALLOW_MAIL_MOVE`` AND provider microsoft AND a non-empty
-    ``HOOT_MAIL_MOVE_FOLDERS`` (ADR-20261107-mail-move; Google has no move scopes).
+    ``mail.move`` iff ``HOOT_ALLOW_MAIL_MOVE`` AND a non-empty ``HOOT_MAIL_MOVE_FOLDERS``
+    (ADR-20261107-mail-move; Gmail user labels since #60).
 
     ADR-20261026-scope-capability-model rule 7: ``HOOT_ALLOW_CALENDAR_WRITE`` is
     parsed and kept on ``Config`` but is inert, so ``calendar.write`` is never
@@ -405,11 +405,7 @@ def enabled_capabilities(config: Config) -> frozenset[str]:
     caps = {CAP_MAIL_READ, CAP_CALENDAR_READ}
     if config.allow_mail_mark:
         caps.add(CAP_MAIL_MARK)
-    if (
-        config.allow_mail_move
-        and config.provider == PROVIDER_MICROSOFT
-        and config.mail_move_folders
-    ):
+    if config.allow_mail_move and config.mail_move_folders:
         caps.add(CAP_MAIL_MOVE)
     return frozenset(caps)
 

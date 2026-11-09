@@ -133,6 +133,50 @@ async def test_google_server_end_to_end_all_eight_tools() -> None:
 
 
 @pytest.mark.anyio
+async def test_google_move_messages_end_to_end() -> None:
+    # #60 AC-4: config → server → tool → real GoogleClient (label lookup) → real guard.
+    env = {**GOOGLE_ENV, "HOOT_ALLOW_MAIL_MOVE": "true", "HOOT_MAIL_MOVE_FOLDERS": "name 1"}
+    config = load_config(env)
+    fake = FakeGoogle()
+    google = GoogleClient(
+        token_provider=_token,
+        transport=httpx2.MockTransport(fake),
+        move_label_names=config.mail_move_folders,
+    )
+    deps = ToolDeps(graph=None, config=config, google=google)
+    server = build_server(config, GRANTED, deps)
+    try:
+        async with Client(server) as client:
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert {"move_messages", "mark_read"} <= names
+            bad = await client.call_tool("move_messages", {"ids": [MSG], "folder": "TRASH"})
+            assert bad.is_error and fake.requests == []  # rejected before any request
+            result = await client.call_tool("move_messages", {"ids": [MSG], "folder": "Name 1"})
+            assert not result.is_error, result.content
+            assert result.structured_content == {
+                "results": [{"id": MSG, "status": "ok", "error_code": None, "new_id": MSG}],
+                "moved": 1,
+            }
+        # The guard allows only the label the client resolved: a SPAM/other-label body
+        # through the same client is blocked before the transport.
+        for label in ("SPAM", "TRASH", "Label_2"):
+            with pytest.raises(WriteGuardError):
+                await google._http.post(  # probing the real guard
+                    f"{GMAIL_BASE_URL}/messages/{MSG}/modify",
+                    content=b'{"addLabelIds":["'
+                    + label.encode()
+                    + b'"],"removeLabelIds":["INBOX"]}',
+                )
+    finally:
+        await deps.aclose()
+    assert [(r.method, r.url.path.rsplit("/", 1)[-1]) for r in fake.requests] == [
+        ("GET", "labels"),
+        ("POST", "modify"),
+    ]
+    assert fake.requests[1].content == b'{"addLabelIds":["Label_1"],"removeLabelIds":["INBOX"]}'
+
+
+@pytest.mark.anyio
 async def test_google_write_guard_blocks_before_transport() -> None:
     fake = FakeGoogle()
     google = GoogleClient(token_provider=_token, transport=httpx2.MockTransport(fake))

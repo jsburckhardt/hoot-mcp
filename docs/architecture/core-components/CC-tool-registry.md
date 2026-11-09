@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Type:** component
-- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**` (incl. `tools/mail_move.py`; Google tools `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py`
+- **Owns paths:** `src/hoot/server.py`, `src/hoot/tools/**` (incl. `tools/mail_move.py`; Google tools `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gmail_move.py`, `tools/gcal.py`), `tests/tools/**`, `tests/test_google_e2e.py`
 - **Related ADRs:** ADR-20261026-stdio-transport, ADR-20261026-scope-capability-model, ADR-20261026-runtime-stack, ADR-20261029-mail-mark, ADR-20261107-mail-move
 
 ## Purpose
@@ -179,7 +179,7 @@ Contract + gating tests; `just test`.
     (scope URLs compared exactly). OIDC scopes are dropped from the grant only for Microsoft.
   - `ToolDeps(graph: GraphClient | None, config, google: GoogleClient | None = None)` with `require_graph()` /
     `require_google()` (`TypeError` on wiring bugs) and `aclose()` closing whichever client exists.
-  - Google tools: `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gcal.py` (same tool names and output models).
+  - Google tools: `tools/gmail.py`, `tools/gmail_mark.py`, `tools/gmail_move.py`, `tools/gcal.py` (same tool names and output models).
     `gcal` asks the client for one page of `limit` (list) or 100 (search) events; a pending `nextPageToken` is
     the `truncated` / `scan_capped` signal.
   - `tests/test_google_e2e.py`: env → `build_server` → MCP client → all 8 tools → real `GoogleClient` and write
@@ -202,6 +202,16 @@ Contract + gating tests; `just test`.
   WARNING naming the flag and the list variable) → in `enabled_capabilities` → scopes granted (else WARNING) → not
   over-scoped (else WARNING). `mail.move` has Microsoft scopes/factories only. New module `tools/mail_move.py`;
   `mail_mark._check_ids` is now public `check_write_ids` (shared by both write tools).
+- 2026-11-07 (#60, ADR-20261107-mail-move Amendments): `mail.move` gains Google scopes `{gmail.modify}` and
+  factory `tools/gmail_move.gmail_move_tools` (`require_google`; logs `SEND_WARNING`). The empty-list WARNING now
+  applies to both providers. `move_messages` on Google: same name, `MoveMessagesIn`/`MoveResult`/
+  `MoveMessagesOut` (per-config `folder` enum), `_resolve_name` before any request, ids by
+  `gmail_mark._check_ids` (Gmail hex + unique) before any request, then `GoogleClient.resolve_move_label(name)`
+  (`not_found` → fixed "not found exactly once among user labels" ToolError, `auth_required` → sign-in error,
+  other → `label lookup failed (<code>)`; nothing moved), then sequential `move_message(id, label_id)`; `new_id`
+  = input id; same 60 s budget, auth-lost stop and counts-only INFO log as `mark_read`. `make_deps` passes
+  `config.mail_move_folders` as `GoogleClient(move_label_names=...)`. Tests: `tests/tools/test_gmail_move.py`,
+  e2e `test_google_move_messages_end_to_end`.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

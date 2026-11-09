@@ -4,7 +4,9 @@ Only ``https://gmail.googleapis.com/gmail/v1/users/me/`` and
 ``https://www.googleapis.com/calendar/v3/calendars/{id}/events`` for the configured
 calendar ids (``HOOT_GOOGLE_CALENDARS``, default ``primary``) are ever contacted.
 Every request passes :func:`check_google_request` in the transport; the only non-GET
-request it lets through is the Gmail ``modify`` POST that adds/removes ``UNREAD``.
+request it lets through is the Gmail ``modify`` POST that adds/removes ``UNREAD`` or
+(``move_messages``, ADR-20261107-mail-move Amendments #60) adds one user label this
+client resolved from the configured move names and removes ``INBOX``.
 Errors map to fixed :class:`GraphError` codes; bodies, URLs and tokens are never
 logged or raised.
 """
@@ -23,7 +25,7 @@ from urllib.parse import quote, unquote
 
 import httpx2
 
-from hoot.config import DEFAULT_CALENDAR_ID, MAX_CALENDARS
+from hoot.config import DEFAULT_CALENDAR_ID, MAIL_FOLDER_NAME_RE, MAX_CALENDARS
 from hoot.google import validation as v
 from hoot.graph.client import WriteGuardError
 from hoot.graph.errors import ErrorCode, GraphError
@@ -59,6 +61,38 @@ _TIMEZONE_RE: Final = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
 # The only two bodies the write guard accepts (compact JSON, byte-exact).
 MARK_READ_BODY: Final = b'{"removeLabelIds":["UNREAD"]}'
 MARK_UNREAD_BODY: Final = b'{"addLabelIds":["UNREAD"]}'
+# Label move (#60): ``{"addLabelIds":["<id>"],"removeLabelIds":["INBOX"]}`` byte-exact,
+# ``<id>`` a user label id this client resolved from configured names (see the guard).
+MOVE_BODY_RE: Final = re.compile(
+    rb'\{"addLabelIds":\["([A-Za-z0-9_]{1,64})"\],"removeLabelIds":\["INBOX"\]\}'
+)
+# Gmail system label ids: never a move target, even if a user label claimed one.
+SYSTEM_LABEL_IDS: Final = frozenset(
+    {"INBOX", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "SENT", "DRAFT", "CHAT"}
+)
+
+
+# User label ids as Gmail issues them; the guard accepts nothing else as a move target.
+USER_LABEL_ID_RE: Final = re.compile(r"Label_[0-9]+")
+
+
+def is_system_label_id(label_id: str) -> bool:
+    return label_id in SYSTEM_LABEL_IDS or label_id.startswith("CATEGORY_")
+
+
+def _ascii_lower(s: str) -> str:
+    """Lowercase ASCII A-Z only (unlike ``casefold``, never maps non-ASCII to ASCII)."""
+    return s.translate(_ASCII_LOWER)
+
+
+_ASCII_LOWER: Final = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def move_body(label_id: str) -> bytes:
+    """The exact move body for ``label_id`` (compact JSON, the form the guard accepts)."""
+    return b'{"addLabelIds":["' + label_id.encode("ascii") + b'"],"removeLabelIds":["INBOX"]}'
+
+
 MODIFY_URL_RE: Final = re.compile(
     r"https://gmail\.googleapis\.com/gmail/v1/users/me/messages/[0-9a-f]{8,32}/modify"
 )
@@ -147,14 +181,21 @@ def _check_get(url: httpx2.URL, calendars: frozenset[str]) -> None:
 
 
 def check_google_request(
-    method: str, url: str, body: bytes, calendars: frozenset[str] = DEFAULT_CALENDARS
+    method: str,
+    url: str,
+    body: bytes,
+    calendars: frozenset[str] = DEFAULT_CALENDARS,
+    move_labels: frozenset[str] = frozenset(),
 ) -> None:
     """Production write guard: raise :class:`WriteGuardError` unless the request is allowed.
 
     GET: only the fixed Gmail routes and ``calendars/{id}/events[/{eventId}]`` for an
     ``id`` in ``calendars`` (the configured allowlist), with known query keys and no
     body. The only other request: ``POST`` to ``MODIFY_URL_RE`` (no query/fragment)
-    with body byte-exactly ``MARK_READ_BODY`` or ``MARK_UNREAD_BODY``.
+    with body byte-exactly ``MARK_READ_BODY``, ``MARK_UNREAD_BODY`` or
+    :func:`move_body` of a label id matching ``USER_LABEL_ID_RE`` (``Label_<digits>``)
+    that is in ``move_labels`` (the ids the client currently holds for the configured
+    move names in this process; never tool input).
     """
     if method == "GET":
         if body:
@@ -167,21 +208,45 @@ def check_google_request(
         return
     if method != "POST" or MODIFY_URL_RE.fullmatch(url) is None:
         raise WriteGuardError
-    if body not in (MARK_READ_BODY, MARK_UNREAD_BODY):
+    if body in (MARK_READ_BODY, MARK_UNREAD_BODY):
+        return
+    match = MOVE_BODY_RE.fullmatch(body)
+    if match is None:
+        raise WriteGuardError
+    label = match.group(1).decode("ascii")
+    if (
+        label not in move_labels
+        or is_system_label_id(label)
+        or USER_LABEL_ID_RE.fullmatch(label) is None
+    ):
         raise WriteGuardError
 
 
 class _GoogleWriteGuard(httpx2.AsyncBaseTransport):
     """Wraps the real transport; every request passes :func:`check_google_request` first."""
 
-    def __init__(self, inner: httpx2.AsyncBaseTransport, calendars: frozenset[str]) -> None:
+    def __init__(
+        self,
+        inner: httpx2.AsyncBaseTransport,
+        calendars: frozenset[str],
+        move_labels: dict[str, str] | None = None,
+    ) -> None:
         self._inner = inner
         self._calendars = calendars
+        # Shared with (and only written by) GoogleClient.resolve_move_label: configured
+        # name key -> latest resolved id. Only the current ids are allowed.
+        self._move_labels = move_labels if move_labels is not None else {}
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         body = await request.aread()
         try:
-            check_google_request(request.method, str(request.url), body, self._calendars)
+            check_google_request(
+                request.method,
+                str(request.url),
+                body,
+                self._calendars,
+                frozenset(self._move_labels.values()),
+            )
         except WriteGuardError:
             _log.warning("google write guard blocked a %s request", request.method[:10])
             raise
@@ -249,7 +314,7 @@ Params = list[tuple[str, str | int | float | bool | None]]
 
 
 class GoogleClient:
-    """Minimal async Gmail/Calendar client: typed GETs, one typed POST, bounded retries."""
+    """Minimal async Gmail/Calendar client: typed GETs, two typed modify POSTs, bounded retries."""
 
     def __init__(
         self,
@@ -260,6 +325,7 @@ class GoogleClient:
         timeout: float = DEFAULT_TIMEOUT_S,
         deadline: float = DEFAULT_DEADLINE_S,
         calendar_ids: Sequence[str] = (DEFAULT_CALENDAR_ID,),
+        move_label_names: Sequence[str] = (),
     ) -> None:
         if not deadline > 0:
             raise GraphError("invalid_input")
@@ -269,6 +335,15 @@ class GoogleClient:
         if len(set(ids)) != len(ids):
             raise GraphError("invalid_input")
         self._calendars = frozenset(ids)
+        if isinstance(move_label_names, str) or not all(
+            isinstance(n, str) and MAIL_FOLDER_NAME_RE.fullmatch(n) for n in move_label_names
+        ):
+            raise GraphError("invalid_input")
+        # Configured move names (HOOT_MAIL_MOVE_FOLDERS) and, per name (ASCII-lowercase
+        # key), the label id of its latest resolution. A re-resolve replaces the old id,
+        # so a renamed/re-pointed label stops being allowed. The guard reads the values.
+        self._move_names = tuple(move_label_names)
+        self._move_labels: dict[str, str] = {}
         self._deadline = deadline
         self._token_provider = token_provider
         self._sleep = sleep
@@ -276,6 +351,7 @@ class GoogleClient:
             transport=_GoogleWriteGuard(
                 CappedTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False)),
                 self._calendars,
+                self._move_labels,
             ),
             timeout=httpx2.Timeout(timeout),
             follow_redirects=False,
@@ -497,7 +573,7 @@ class GoogleClient:
         return await self._deadlined(run())
 
     async def set_message_unread(self, message_id: str, unread: bool) -> None:
-        """POST ``messages/{id}/modify`` adding/removing ``UNREAD``. The only write.
+        """POST ``messages/{id}/modify`` adding/removing ``UNREAD`` (``mark_read``).
 
         The body is one of two constants; the response is discarded unread. Retried
         only when Google sends ``Retry-After``. The transport guard re-checks it.
@@ -508,6 +584,69 @@ class GoogleClient:
         if MODIFY_URL_RE.fullmatch(url) is None:  # pragma: no cover - message_id guarantees
             raise GraphError("invalid_input")
         body = MARK_UNREAD_BODY if unread else MARK_READ_BODY
+
+        async def send(token: str) -> httpx2.Response:
+            return await self._http.post(
+                url,
+                content=body,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+
+        async def run() -> None:
+            response = await self._with_retries(send)
+            await response.aclose()
+
+        await self._deadlined(run())
+
+    async def resolve_move_label(self, name: str) -> str:
+        """Id of the user label named ``name`` (one of the configured move names).
+
+        ``invalid_input`` (no request) unless ``name`` is a configured name (ignoring
+        ASCII case). Lists labels (bounded by the client deadline); labels whose name does
+        not fullmatch ``MAIL_FOLDER_NAME_RE`` are ignored (so non-ASCII homoglyphs such as
+        the Kelvin sign or long s can neither match nor make the real label ambiguous).
+        Exactly one remaining ``type == "user"`` label whose name equals ``name`` ignoring
+        ASCII case must exist, else ``not_found``. Labels are never created; system labels
+        never match. The id replaces any earlier one for this name in the guard allowlist.
+        """
+        if not isinstance(name, str) or MAIL_FOLDER_NAME_RE.fullmatch(name) is None:
+            raise GraphError("invalid_input")
+        key = _ascii_lower(name)
+        if key not in {_ascii_lower(n) for n in self._move_names}:
+            raise GraphError("invalid_input")
+        labels = await self.list_labels()
+        matches = [
+            item
+            for item in labels
+            if item.get("type") == "user"
+            and isinstance(item.get("name"), str)
+            and MAIL_FOLDER_NAME_RE.fullmatch(item["name"]) is not None
+            and _ascii_lower(item["name"]) == key
+        ]
+        if len(matches) != 1:
+            raise GraphError("not_found")
+        try:
+            label_id = v.label_id(matches[0].get("id"))
+        except GraphError:
+            raise GraphError("graph_error") from None
+        if is_system_label_id(label_id) or USER_LABEL_ID_RE.fullmatch(label_id) is None:
+            raise GraphError("not_found")
+        self._move_labels[key] = label_id
+        return label_id
+
+    async def move_message(self, message_id: str, label_id: str) -> None:
+        """POST ``messages/{id}/modify`` adding ``label_id`` and removing ``INBOX``.
+
+        ``label_id`` must be a current result of :meth:`resolve_move_label` in this
+        process (``invalid_input`` otherwise, no request); the transport guard re-checks it. The
+        message id does not change; the response is discarded unread.
+        """
+        if not isinstance(label_id, str) or label_id not in self._move_labels.values():
+            raise GraphError("invalid_input")
+        url = f"{GMAIL_BASE_URL}/messages/{v.message_id(message_id)}/modify"
+        if MODIFY_URL_RE.fullmatch(url) is None:  # pragma: no cover - message_id guarantees
+            raise GraphError("invalid_input")
+        body = move_body(label_id)
 
         async def send(token: str) -> httpx2.Response:
             return await self._http.post(

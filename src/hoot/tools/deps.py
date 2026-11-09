@@ -66,6 +66,7 @@ def make_deps(config: Config) -> ToolDeps:
             google=GoogleClient(
                 token_provider=token,
                 calendar_ids=[ref.id for ref in config.google_calendars],
+                move_label_names=config.mail_move_folders,
             ),
         )
     return ToolDeps(

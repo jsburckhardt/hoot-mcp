@@ -66,6 +66,12 @@ forged state, wrong port/host/path, duplicate params, replay, timeout, `error=` 
   - The CLI saves/restores the terminal mode of `/dev/tty` (fallback: stdin) around login.
 - 2026-11-07 (#58, ADR-20261107-mail-move): Google `status` warns that `HOOT_ALLOW_MAIL_MOVE` has no effect
   (`mail.move` has no Google scopes and is never enabled for Google; request scopes unchanged).
+- 2026-11-07 (#60, ADR-20261107-mail-move Amendments): superseded. `request_scopes` returns `gmail.modify` (not
+  `gmail.readonly`) when `mail.mark` and/or `mail.move` is enabled. Refresh sends no scopes, so a missing grant
+  only means the write tool is not registered. `status` warns, per enabled write tool (`mark_read`,
+  `move_messages`), that `gmail.modify` is not granted (with the login command); warns when
+  `HOOT_ALLOW_MAIL_MOVE` is set with an empty `HOOT_MAIL_MOVE_FOLDERS`; `MODIFY_WARNING` names both tools/flags;
+  the over-scope check accepts `gmail.modify` with move only.
 
 ## Exceptions
 - Deviations require an ADR update approved by the owner.

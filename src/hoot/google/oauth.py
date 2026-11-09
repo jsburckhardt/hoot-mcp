@@ -39,8 +39,10 @@ from hoot.config import (
     CALENDAR_EVENTS,
     CALENDAR_EVENTS_READONLY,
     CAP_MAIL_MARK,
+    CAP_MAIL_MOVE,
     ENV_ALLOW_MAIL_MARK,
     ENV_ALLOW_MAIL_MOVE,
+    ENV_MAIL_MOVE_FOLDERS,
     GMAIL_MODIFY,
     GMAIL_READONLY,
     GOOGLE_CAPABILITY_SCOPES,
@@ -91,7 +93,8 @@ def store_key(client_id: str) -> str:
 
 
 def request_scopes(config: Config) -> list[str]:
-    """Google scopes to request: ``gmail.modify`` replaces ``gmail.readonly`` with the mark flag.
+    """Google scopes to request: ``gmail.modify`` replaces ``gmail.readonly`` when
+    ``mail.mark`` and/or ``mail.move`` is enabled (one shared grant).
 
     Invariant: mail is always enabled for Google (``mail.read`` is in every
     capability set), so a Gmail scope is always requested. Login depends on it:
@@ -109,9 +112,14 @@ def request_scopes(config: Config) -> list[str]:
     return sorted(scopes)
 
 
-def mail_mark_granted(granted: frozenset[str]) -> bool:
-    """True if ``granted`` includes ``gmail.modify``."""
+def gmail_modify_granted(granted: frozenset[str]) -> bool:
+    """True if ``granted`` includes ``gmail.modify`` (needed by mark_read AND move_messages)."""
     return GOOGLE_CAPABILITY_SCOPES[CAP_MAIL_MARK] in granted
+
+
+def mail_mark_granted(granted: frozenset[str]) -> bool:
+    """Compatibility alias of :func:`gmail_modify_granted` (also gates move_messages)."""
+    return gmail_modify_granted(granted)
 
 
 def _b64url(data: bytes) -> str:
@@ -696,10 +704,11 @@ class GoogleStatus:
 
 
 MODIFY_WARNING: Final = (
-    "gmail.modify is granted: besides mark_read it also allows composing, SENDING and "
-    "trashing mail. hoot only ever sends the exact mark read/unread request, but anyone "
-    "holding this token could send mail as you. Enable HOOT_ALLOW_MAIL_MARK only where "
-    f"needed; revoke at {PERMISSIONS_URL}"
+    "gmail.modify is granted: besides mark_read/move_messages it also allows composing, "
+    "SENDING and trashing mail. hoot only ever sends the exact mark read/unread and "
+    "configured-label move requests, but anyone holding this token could send mail as "
+    "you. Enable HOOT_ALLOW_MAIL_MARK / HOOT_ALLOW_MAIL_MOVE only where needed; revoke at "
+    f"{PERMISSIONS_URL}"
 )
 
 
@@ -725,19 +734,25 @@ def status(config: Config) -> GoogleStatus:
             "HOOT_ALLOW_CALENDAR_WRITE is set but write tools are not available in v1; "
             "the flag has no effect."
         )
-    if config.allow_mail_move:  # ADR-20261107-mail-move: Microsoft only
+    if config.allow_mail_move and not config.mail_move_folders:
         warnings.append(
-            f"{ENV_ALLOW_MAIL_MOVE} is set but move_messages is not available for provider "
-            "google; the flag has no effect."
+            f"{ENV_ALLOW_MAIL_MOVE} is set but {ENV_MAIL_MOVE_FOLDERS} is empty, so "
+            "move_messages is unavailable."
         )
-    if config.allow_mail_mark and granted and not mail_mark_granted(granted):
-        warnings.append(
-            f"{ENV_ALLOW_MAIL_MARK} is set but gmail.modify is not granted, so mark_read "
-            f"is unavailable; run `{login_cmd}` (with the flag set) to re-consent."
-        )
-    if mail_mark_granted(granted):
+    enabled = enabled_capabilities(config)
+    if granted and not gmail_modify_granted(granted):
+        for env, tool, on in (
+            (ENV_ALLOW_MAIL_MARK, "mark_read", CAP_MAIL_MARK in enabled),
+            (ENV_ALLOW_MAIL_MOVE, "move_messages", CAP_MAIL_MOVE in enabled),
+        ):
+            if on:
+                warnings.append(
+                    f"{env} is set but gmail.modify is not granted, so {tool} is "
+                    f"unavailable; run `{login_cmd}` (with the flag set) to re-consent."
+                )
+    if gmail_modify_granted(granted):
         warnings.append(MODIFY_WARNING)
-    allowed = capability_scopes(enabled_capabilities(config), PROVIDER_GOOGLE)
+    allowed = capability_scopes(enabled, PROVIDER_GOOGLE)
     excess = sorted(granted - allowed)
     if excess:
         warnings.append(

@@ -25,12 +25,15 @@ from hoot.config import (
     ACCOUNT_RULE,
     ENV_ACCOUNT,
     ENV_ALLOW_MAIL_MARK,
+    ENV_ALLOW_MAIL_MOVE,
     ENV_PROVIDER,
+    MAIL_READWRITE_CAPS,
     PROVIDER_GOOGLE,
     PROVIDER_MICROSOFT,
     PROVIDERS,
     Config,
     ConfigError,
+    enabled_capabilities,
     load_config,
     validate_account,
     validate_provider,
@@ -47,10 +50,11 @@ def _err(message: str) -> None:
 
 
 GOOGLE_MODIFY_WARNING = (
-    f"hoot: WARNING: {ENV_ALLOW_MAIL_MARK} is set, so Google is asked for gmail.modify. "
-    "That scope also allows composing, SENDING and trashing mail as you. hoot only ever "
-    "sends the exact mark read/unread request, but anyone holding this token could send "
-    "mail. Unset the flag for read-only access (gmail.readonly)."
+    f"hoot: WARNING: {ENV_ALLOW_MAIL_MARK} and/or {ENV_ALLOW_MAIL_MOVE} is set, so Google "
+    "is asked for gmail.modify. That scope also allows composing, SENDING and trashing "
+    "mail as you. hoot only ever sends the exact mark read/unread and configured-label "
+    "move requests, but anyone holding this token could send mail. Unset the flags for "
+    "read-only access (gmail.readonly)."
 )
 PASTE_PROMPT = "Or paste the redirected URL here (input hidden), then Enter: "
 
@@ -100,7 +104,7 @@ def _tty_restored() -> Iterator[None]:
 
 def _cmd_login(config: Config, args: argparse.Namespace) -> int:
     if config.provider == PROVIDER_GOOGLE:
-        if config.allow_mail_mark:
+        if enabled_capabilities(config) & MAIL_READWRITE_CAPS:  # both need gmail.modify
             _err(GOOGLE_MODIFY_WARNING)
         with _tty_restored():
             username = auth.login(
