@@ -22,7 +22,7 @@ New work touches this component if it:
 - SHOULD keep features minimal
 
 ## Interfaces
-Recipes: `setup, run, test, lint, format, format-check, type-check, build, verify-focused, verify`. Env: `UV_PROJECT_ENVIRONMENT=/home/vscode/.venv`, `UV_LINK_MODE=copy`.
+Recipes: `setup, run, test, lint, shellcheck, format, format-check, type-check, build, verify-focused, verify`. Env: `UV_PROJECT_ENVIRONMENT=/home/vscode/.venv`, `UV_LINK_MODE=copy`.
 
 ## Dev keyring (live testing)
 - `just dev-keyring` starts a private session bus + gnome-keyring (Secret Service) inside the container; idempotent.
@@ -42,3 +42,8 @@ Recipe: `just verify` (exercised by CI).
 
 ## Exceptions
 - Changes require an ADR update approved by the owner.
+
+## Amendments
+- 2026-12-07 (#44): the image adds `shellcheck` from apt (same accepted unpinned-apt gap as the dev keyring
+  packages; base image digest-pinned). New recipe `just shellcheck` lints `scripts/*.sh` and `.devcontainer/*.sh`
+  and runs in `just verify`.

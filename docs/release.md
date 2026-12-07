@@ -38,6 +38,8 @@ Decision: [ADR-20261026-release-telemetry](architecture/adrs/ADR-20261026-releas
   immutable releases; artifact attestations (`actions/attest-build-provenance`).
 
 ## Consuming (hash-enforced)
+`bash scripts/install.sh [vX.Y.Z] [prefix]` does the steps below (prefix `~/.local/share/hoot-mcp/vX.Y.Z`,
+validated tag, advisory signed-tag warning, `--strict` checksums). Manually:
 ```
 gh release download vX.Y.Z --repo jsburckhardt/hoot-mcp --dir hoot-release
 cd hoot-release && sha256sum -c SHA256SUMS && cd ..

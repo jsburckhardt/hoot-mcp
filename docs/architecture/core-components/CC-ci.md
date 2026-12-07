@@ -2,7 +2,7 @@
 
 - **Status:** Adopted
 - **Type:** cross-cutting concern
-- **Owns paths:** `.github/**`, `scripts/risk.py`, `tests/test_risk.py`, `tests/test_workflows.py`, `REVIEW.md`, `docs/release.md` (workflows incl. `release.yml`, `publish-pypi.yml`)
+- **Owns paths:** `.github/**`, `scripts/risk.py`, `scripts/install.sh`, `tests/test_risk.py`, `tests/test_workflows.py`, `REVIEW.md`, `docs/release.md` (workflows incl. `release.yml`, `publish-pypi.yml`)
 - **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning, ADR-20261026-release-telemetry
 
 ## Purpose
@@ -45,3 +45,9 @@ Workflow runs on every PR.
 
 ## Exceptions
 - Changes require an ADR update approved by the owner.
+
+## Amendments
+- 2026-12-07 (#44): `scripts/install.sh` installs a tagged release for end users on their host (the documented
+  consumer path in `docs/release.md`, scripted): strict tag regex, advisory signed-tag check, `SHA256SUMS -c --strict`,
+  hash-enforced `requirements.lock`, wheel `--no-deps`, one prefix per tag, no sudo. Never run inside CI or the
+  devcontainer as an install step; `just shellcheck` (in `just verify`) lints it.

@@ -1,6 +1,6 @@
 # hoot-mcp
 
-> Small, auditable stdio MCP server giving an agent access to a personal Microsoft account (Outlook.com/Hotmail, via Microsoft Graph) or a Google account (Gmail + Google Calendar). Read-only by default; write capabilities opt-in. Python 3.12, uv, mcp 2.x, msal, httpx2, keyring.
+> Small, auditable stdio MCP server giving an agent access to a personal Microsoft account (Outlook.com/Hotmail, via Microsoft Graph) or a Google account (Gmail + Google Calendar). Read-only by default; write capabilities opt-in. Python 3.12, uv, mcp 2.x, msal, httpx2, keyring. Why: existing mail MCP servers are unaudited, broadly scoped or third-party hosted; hoot is a fine-grained, read-only-by-default, per-capability opt-in server for personal hOOtmail/outlOOk/gOOgle accounts.
 
 Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-components your change touches.
 
@@ -69,6 +69,8 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [src/hoot/tools/](src/hoot/tools/): `ToolSpec` base type, capability-gated `CAPABILITIES` registry, `deps.py` (production `ToolDeps`), `_meta.py` (out-of-envelope metadata validation), `mail.py` (read-only mail tools), `mail_mark.py` (opt-in `mark_read`), `mail_move.py` (opt-in `move_messages` into `HOOT_MAIL_MOVE_FOLDERS`), `calendar.py` (read-only calendar tools); Google: `gmail.py`, `gmail_mark.py`, `gmail_move.py` (labels), `gcal.py` (same tool names, `HOOT_PROVIDER=google`; calendar tools merge the configured calendars) (CC-tool-registry)
 - [tests/](tests/): pytest, deterministic, no network; Graph and Google fixtures in [tests/fixtures/](tests/fixtures/); end-to-end Google test [tests/test_google_e2e.py](tests/test_google_e2e.py) (CC-fixtures)
 - [scripts/record_fixture.py](scripts/record_fixture.py): scrub a live Graph payload (stdin) into a fixture (stdout); `just record-fixture`
+- [scripts/risk.py](scripts/risk.py): review tier from changed paths; `just risk` (CC-ci)
+- [scripts/install.sh](scripts/install.sh): end-user install of a tagged release on the host (checksums + hash-enforced deps; CC-ci); linted by `just shellcheck`
 - [pyproject.toml](pyproject.toml), [uv.lock](uv.lock): pinned dependencies
 
 ## Optional

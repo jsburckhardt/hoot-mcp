@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `scripts/install.sh [tag] [prefix]`: install a tagged release on Linux/macOS without sudo — checksum-verified
+  assets, hash-enforced dependencies, one prefix per version (#44). `just shellcheck` (in `just verify`) lints it.
+
+### Docs
+- README "Why": why hoot exists and the name; one server per account; note that Microsoft's consent screen
+  shows your own app as "unverified" (#43).
+
 ## [0.6.0] - 2026-11-07
 
 ### Added

@@ -8,6 +8,11 @@ messages into folders you configure — are off unless you enable them per accou
 
 ## Why
 
+I didn't trust the existing MCP servers with my personal mail: most are unaudited, ask for broad
+scopes, are hard to read, and are often hosted by a third party. None offered a fine-grained,
+read-only-by-default MCP server with per-capability opt-in for personal h**oo**tmail, outl**oo**k and
+g**oo**gle accounts — hence the name **hoot**.
+
 Giving an agent your mailbox is risky. hoot-mcp is built to keep that risk small and visible:
 
 - **Read-only by default.** Microsoft: only `Mail.Read`, `Calendars.Read` and `offline_access` are
@@ -17,6 +22,8 @@ Giving an agent your mailbox is risky. hoot-mcp is built to keep that risk small
   OAuth client; hoot ships no client ID and talks to nothing except the provider's sign-in and mail/calendar APIs.
 - **Tokens only in the OS keyring.** Exactly three keyring backends are allowed — Secret Service,
   libsecret (Linux) and macOS Keychain; every other backend (plaintext, file, null, Windows, third-party) is refused.
+- **One server per account.** Each server is bound to one account (`HOOT_ACCOUNT`); tools have no
+  account argument, so an agent cannot switch mailboxes.
 - **Untrusted content is marked.** Every mail/calendar text field is sanitised and wrapped in an
   envelope with a random per-response nonce, plus a notice telling the agent it is data, not instructions.
 - **No telemetry**, no secrets or content in logs or errors, pinned dependencies, stdio transport only.
@@ -76,20 +83,34 @@ hoot uses an app registration that **you** own. It is free and has no secret.
 
 The client ID is not a secret, but keep it out of shared repos and screenshots anyway.
 
+At sign-in Microsoft's consent screen shows your app as **unverified**: your own registration has no
+publisher verification. That is expected and fine. Check instead that the app name is the one you
+registered and that the listed permissions match the scopes above (plus `Mail.ReadWrite` only if you
+enabled a write capability).
+
 ### 2. Install
 
-Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed).
+Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed) and the
+[GitHub CLI](https://cli.github.com) (`gh`, signed in). Linux or macOS, no sudo.
 
-**From v0.1.0 (see [docs/release.md](docs/release.md)):** install the release wheel with
-hash-enforced dependencies:
+**Tagged release (recommended):** from a clone (or a downloaded copy of the script you have read):
+
+```sh
+bash scripts/install.sh            # latest release
+bash scripts/install.sh v0.6.0     # a specific tag; optional 2nd arg: install prefix
+```
+
+It installs into `~/.local/share/hoot-mcp/<tag>/venv` (versions side by side; re-running an installed tag
+is a no-op) and prints the `hoot` path plus an MCP config snippet. What it does, for reference
+([docs/release.md](docs/release.md)): warns if the tag is not a verified signed tag (advisory), then
 
 ```sh
 gh release download v0.6.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
-(cd hoot-release && sha256sum -c SHA256SUMS)
-uv venv ~/.local/share/hoot-mcp/venv --python 3.12
-VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --require-hashes -r hoot-release/requirements.lock
-VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/hoot_mcp-0.6.0-py3-none-any.whl
-~/.local/share/hoot-mcp/venv/bin/hoot --version
+(cd hoot-release && sha256sum -c --strict SHA256SUMS)
+uv venv ~/.local/share/hoot-mcp/v0.6.0/venv --python 3.12
+VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.6.0/venv uv pip install --require-hashes -r hoot-release/requirements.lock
+VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.6.0/venv uv pip install --no-deps hoot-release/hoot_mcp-0.6.0-py3-none-any.whl
+~/.local/share/hoot-mcp/v0.6.0/venv/bin/hoot --version
 ```
 
 `uv tool install hoot-mcp==0.4.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
