@@ -6,13 +6,13 @@
 # TAG     release tag, e.g. v0.6.0 (env HOOT_TAG; default: latest release)
 # PREFIX  install dir (env HOOT_PREFIX; default: ~/.local/share/hoot-mcp/TAG)
 #
-# Steps: advisory tag check -> gh release download -> sha256 check of all assets ->
+# Steps: advisory tag check -> gh release download -> sha256 check of wheel + lock ->
 # uv venv -> hash-enforced dependencies (requirements.lock) -> wheel with --no-deps -> hoot --version.
 # Needs: gh (signed in), uv. Each version gets its own prefix, so versions live side by side.
 set -euo pipefail
 
 REPO="jsburckhardt/hoot-mcp"
-TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+([a-z0-9.]*)?$'
+TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$'
 
 usage() { sed -n '2,11s/^# \{0,1\}//p' "$0"; }
 die() { echo "error: $*" >&2; exit 1; }
@@ -28,13 +28,15 @@ tag="${1:-${HOOT_TAG:-}}"
 if [ -z "$tag" ]; then
   tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
 fi
-[[ "$tag" =~ $TAG_RE ]] || die "refusing unsafe or invalid tag (expected vX.Y.Z[suffix])"
+[[ "$tag" =~ $TAG_RE ]] || die "refusing unsafe or invalid tag (expected vX.Y.Z[a|b|rcN])"
 version="${tag#v}"
 prefix="${2:-${HOOT_PREFIX:-$HOME/.local/share/hoot-mcp/$tag}}"
+case $prefix in /*) ;; *) prefix="$PWD/$prefix" ;; esac
 hoot="$prefix/venv/bin/hoot"
 
 # Idempotent: a complete install is left alone; a partial one must be removed by the user.
-if [ -x "$hoot" ] && "$hoot" --version >/dev/null 2>&1; then
+if [ -x "$hoot" ] && installed="$("$hoot" --version 2>/dev/null)"; then
+  [[ "$installed" == *"$version"* ]] || die "$prefix holds a different version ($installed), not $tag"
   echo "hoot $tag is already installed: $hoot"
   exit 0
 fi
@@ -58,23 +60,24 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Downloading $tag release assets..."
-gh release download "$tag" --repo "$REPO" --dir "$tmp"
-
-echo "Checking SHA256SUMS..."
-if command -v sha256sum >/dev/null; then
-  (cd "$tmp" && sha256sum -c --strict SHA256SUMS)
-else
-  (cd "$tmp" && shasum -a 256 -c --strict SHA256SUMS)
-fi
+gh release download "$tag" --repo "$REPO" --dir "$tmp" \
+  --pattern SHA256SUMS --pattern requirements.lock --pattern "hoot_mcp-$version-*.whl"
 
 shopt -s nullglob
 wheels=("$tmp"/hoot_mcp-"$version"-*.whl)
 [ "${#wheels[@]}" -eq 1 ] || die "expected exactly one hoot_mcp-$version wheel in the release"
-[ -f "$tmp/requirements.lock" ] || die "requirements.lock missing from the release"
-# Every file we install must be covered by SHA256SUMS.
-for f in "$(basename "${wheels[0]}")" requirements.lock; do
-  grep -q "  $f\$" "$tmp/SHA256SUMS" || die "$f is not listed in SHA256SUMS"
-done
+wheel="$(basename "${wheels[0]}")"
+
+echo "Checking SHA256SUMS..."
+# Exactly the files we install must be listed (exact name match; '*' = binary-mode marker).
+awk -v w="$wheel" '{ f = $2; sub(/^\*/, "", f) } f == w || f == "requirements.lock"' \
+  "$tmp/SHA256SUMS" >"$tmp/needed.sums"
+[ "$(wc -l <"$tmp/needed.sums")" -eq 2 ] || die "SHA256SUMS must list $wheel and requirements.lock once each"
+if command -v sha256sum >/dev/null; then
+  (cd "$tmp" && sha256sum -c --strict needed.sums)
+else
+  (cd "$tmp" && shasum -a 256 -c --strict needed.sums)
+fi
 
 echo "Installing into $prefix..."
 mkdir -p "$(dirname "$prefix")"
@@ -86,6 +89,12 @@ uv pip install --no-deps "${wheels[0]}"
 
 "$hoot" --version
 ok=1
+
+dbus=""
+if [ "$(uname -s)" = Linux ]; then
+  dbus=",
+        \"DBUS_SESSION_BUS_ADDRESS\": \"unix:path=/run/user/$(id -u)/bus\""
+fi
 
 cat <<EOF
 
@@ -99,8 +108,7 @@ MCP client config (stdio), e.g. Claude Desktop-style JSON; see README "Configure
       "args": ["serve"],
       "env": {
         "HOOT_CLIENT_ID": "<your-client-id>",
-        "HOOT_TIMEZONE": "Europe/London",
-        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/<your-uid>/bus"
+        "HOOT_TIMEZONE": "Europe/London"$dbus
       }
     }
   }

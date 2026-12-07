@@ -6,7 +6,7 @@ Status: done
 - README: `## Why` lead (distrust of existing mail MCP servers, name origin), "One server per account" bullet;
   Azure section note on the "unverified" consent screen; `### 2. Install` now leads with
   `bash scripts/install.sh [tag]` and keeps the manual steps as reference (prefix per tag, `--strict`).
-- `scripts/install.sh` (108 lines): validates tag (`^v[0-9]+\.[0-9]+\.[0-9]+([a-z0-9.]*)?$`) before any use,
+- `scripts/install.sh` (116 lines): validates tag (`^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$`) before any use,
   advisory signed-tag check via `gh api` (warns only), `gh release download` to a temp dir,
   `sha256sum -c --strict` (or `shasum -a 256 -c --strict`), wheel + lock must be listed in SHA256SUMS,
   `uv venv --python 3.12`, `--require-hashes` lock, wheel `--no-deps`, `hoot --version`, prints path + MCP JSON.

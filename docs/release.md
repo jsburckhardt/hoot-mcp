@@ -52,7 +52,8 @@ VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/h
 `--require-hashes` makes uv refuse anything not matching them, and `--no-deps` installs the checksum-verified
 wheel without resolving further. Point your MCP client at `~/.local/share/hoot-mcp/venv/bin/hoot`.
 Note: `uv tool install hoot-mcp==X.Y.Z --constraints requirements.lock` pins versions but does **not**
-enforce the hashes.
+enforce the hashes. Checksums detect corrupted or mismatched downloads, not a compromised release: trust rests on
+the GitHub repo and the (advisory) signed-tag check.
 
 ## Verifying checksums
 ```

@@ -113,6 +113,9 @@ VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.6.0/venv uv pip install --no-deps hoot-re
 ~/.local/share/hoot-mcp/v0.6.0/venv/bin/hoot --version
 ```
 
+Checksums detect corrupted or mismatched downloads, not a compromised release: trust rests on the GitHub
+repo and the (advisory) signed-tag check.
+
 `uv tool install hoot-mcp==0.4.0 --constraints requirements.lock` pins versions but does **not** enforce hashes.
 
 **Today (before a release exists)** — pick one:
@@ -241,6 +244,9 @@ one provider per server). You create your own OAuth client in your own Google Cl
 Google's console changes its labels from time to time; the steps below match the "Google Auth Platform" layout.
 
 ### 1. Create the OAuth client (once)
+
+Google's "Google hasn't verified this app" warning is expected for your own Testing-mode (or unverified) OAuth
+client; check that the app name and scopes shown are yours before continuing.
 
 1. Open <https://console.cloud.google.com> with your Google account and **create a project**
    (project picker → **New project**, any name, e.g. `hoot`). Make sure it is selected.
