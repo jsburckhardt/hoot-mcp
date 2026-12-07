@@ -37,7 +37,7 @@ def _top_permissions(lines: list[str]) -> dict[str, str]:
     return perms
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "release.yml", "publish-pypi.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "release.yml", "publish-pypi.yml", "security.yml"])
 def test_actions_pinned_by_full_sha(name: str) -> None:
     uses = [m.group(1) for line in _lines(name) if (m := USES.match(line))]
     assert uses, f"{name}: no actions found"
@@ -89,7 +89,7 @@ def _run_blocks(lines: list[str]) -> list[str]:
     return blocks
 
 
-ALL = ["ci.yml", "release.yml", "publish-pypi.yml"]
+ALL = ["ci.yml", "release.yml", "publish-pypi.yml", "security.yml"]
 
 
 @pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
@@ -99,6 +99,20 @@ def test_default_permissions_read_only(name: str) -> None:
 
 def test_publish_default_permissions_empty() -> None:
     assert _top_permissions(_lines("publish-pypi.yml")) == {"*": "{}"}
+
+
+def test_security_scan_and_report_split() -> None:
+    lines = _lines("security.yml")
+    assert _top_permissions(lines) == {"*": "{}"}
+    jobs = _jobs(lines)
+    assert set(jobs) == {"scan", "report"}
+    scan, report = "\n".join(jobs["scan"]), "\n".join(jobs["report"])
+    assert "contents: read" in scan and "persist-credentials: false" in scan
+    assert "runCmd: just security" in scan and "issues:" not in scan
+    # the issue-writing job runs no repo code and gets only issues: write
+    assert "actions/checkout" not in report and "devcontainers/ci" not in report
+    assert "needs: scan" in report and "issues: write" in report
+    assert "contents:" not in report and "secrets." not in "\n".join(lines)
 
 
 @pytest.mark.parametrize("name", ALL)
