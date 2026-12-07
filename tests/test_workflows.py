@@ -101,13 +101,21 @@ def test_publish_default_permissions_empty() -> None:
     assert _top_permissions(_lines("publish-pypi.yml")) == {"*": "{}"}
 
 
+def _job_permissions(job: list[str]) -> dict[str, str]:
+    """``permissions:`` block of one job (lines from ``_jobs``; keys are 4-space-indented)."""
+    return _top_permissions([line[4:] for line in job if line.startswith("    ")])
+
+
 def test_security_scan_and_report_split() -> None:
     lines = _lines("security.yml")
     assert _top_permissions(lines) == {"*": "{}"}
     jobs = _jobs(lines)
     assert set(jobs) == {"scan", "report"}
+    assert _job_permissions(jobs["scan"]) == {"contents": "read"}
+    assert _job_permissions(jobs["report"]) == {"issues": "write"}
+    assert "    if: failure()" in jobs["report"]
     scan, report = "\n".join(jobs["scan"]), "\n".join(jobs["report"])
-    assert "contents: read" in scan and "persist-credentials: false" in scan
+    assert "persist-credentials: false" in scan
     assert "runCmd: just security" in scan and "issues:" not in scan
     # the issue-writing job runs no repo code and gets only issues: write
     assert "actions/checkout" not in report and "devcontainers/ci" not in report

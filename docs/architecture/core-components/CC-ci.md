@@ -56,3 +56,5 @@ Workflow runs on every PR.
   `issues: write` only, runs no repo code (no checkout/devcontainer) and posts only the run URL to the single
   "Weekly security scan findings" issue. `.gitleaksignore` entries must be reviewed synthetic values with a
   reason; a real secret is rotated, never ignored. `tests/test_workflows.py` covers it.
+  The scan job summary may contain secret locations (file/line/commit; values redacted by gitleaks `--redact`,
+  100%): acceptable while the repo is private; revisit with #45.

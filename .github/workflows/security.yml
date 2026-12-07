@@ -11,10 +11,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: security
-  cancel-in-progress: false
-
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -41,7 +37,7 @@ jobs:
 
   report:
     needs: scan
-    if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: failure()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

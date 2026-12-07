@@ -72,12 +72,17 @@ security:
     echo "# Security scan" > "$report"
     scan() {
         local name="$1"; shift
-        printf '\n## %s\n\n```\n' "$name" >> "$report"
+        printf '\n## %s\n\n````\n' "$name" >> "$report"
         if "$@" 2>&1 | tee -a "$report"; then res=pass; else res=FAIL; fail=1; fi
-        printf '```\n\n%s: **%s**\n' "$name" "$res" >> "$report"
+        printf '````\n\n%s: **%s**\n' "$name" "$res" >> "$report"
     }
-    uv export --locked --no-emit-project --format requirements-txt -q > "$req"
-    scan "pip-audit (uv.lock incl. dev)" uv run --locked pip-audit --strict --require-hashes --disable-pip --progress-spinner off -r "$req"
+    # pip-audit must never pass on a failed or empty export
+    if uv export --locked --no-emit-project --format requirements-txt -q > "$req" && [ -s "$req" ]; then
+        scan "pip-audit (uv.lock incl. dev)" uv run --locked pip-audit --strict --require-hashes --disable-pip --progress-spinner off -r "$req"
+    else
+        printf '\n## pip-audit (uv.lock incl. dev)\n\nuv export failed or produced no requirements: **FAIL**\n' >> "$report"
+        fail=1
+    fi
     scan "ruff S (bandit rules)" uv run --locked ruff check --select S src
     scan "gitleaks (git history)" gitleaks git --redact --no-banner .
     scan "zizmor (workflows)" uv run --locked zizmor --offline .github/workflows
