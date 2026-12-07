@@ -4,7 +4,7 @@
 |---|---|---|
 | [CC-dev-environment](CC-dev-environment.md) | Development environment | `.devcontainer/**`, `justfile`, `.python-version` |
 | [CC-dependencies](CC-dependencies.md) | Dependency management | `pyproject.toml`, `uv.lock`, `.github/dependabot.yml` |
-| [CC-ci](CC-ci.md) | Continuous integration and repo governance | `.github/**` |
+| [CC-ci](CC-ci.md) | Continuous integration and repo governance | `.github/**`, `scripts/install.sh` |
 | [CC-config](CC-config.md) | Configuration | `src/hoot/config.py`, `tests/test_config.py` |
 | [CC-auth](CC-auth.md) | Authentication and token storage | `src/hoot/auth/**`, `tests/auth/**` |
 | [CC-graph-client](CC-graph-client.md) | Microsoft Graph client | `src/hoot/graph/**`, `tests/graph/**` |

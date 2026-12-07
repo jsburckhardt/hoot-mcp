@@ -38,6 +38,8 @@ Decision: [ADR-20261026-release-telemetry](architecture/adrs/ADR-20261026-releas
   immutable releases; artifact attestations (`actions/attest-build-provenance`).
 
 ## Consuming (hash-enforced)
+`bash scripts/install.sh [vX.Y.Z] [prefix]` does the steps below (prefix `~/.local/share/hoot-mcp/vX.Y.Z`,
+validated tag, advisory signed-tag warning, `--strict` checksums). Manually:
 ```
 gh release download vX.Y.Z --repo jsburckhardt/hoot-mcp --dir hoot-release
 cd hoot-release && sha256sum -c SHA256SUMS && cd ..
@@ -50,7 +52,8 @@ VIRTUAL_ENV=~/.local/share/hoot-mcp/venv uv pip install --no-deps hoot-release/h
 `--require-hashes` makes uv refuse anything not matching them, and `--no-deps` installs the checksum-verified
 wheel without resolving further. Point your MCP client at `~/.local/share/hoot-mcp/venv/bin/hoot`.
 Note: `uv tool install hoot-mcp==X.Y.Z --constraints requirements.lock` pins versions but does **not**
-enforce the hashes.
+enforce the hashes. Checksums detect corrupted or mismatched downloads, not a compromised release: trust rests on
+the GitHub repo and the (advisory) signed-tag check.
 
 ## Verifying checksums
 ```

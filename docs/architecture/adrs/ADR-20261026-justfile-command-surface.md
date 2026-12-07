@@ -26,3 +26,7 @@ We will define every project command as a root `justfile` recipe (`setup, run, t
 ## Related
 - Core-components: CC-dev-environment, CC-ci
 - ADRs: —
+
+## Amendments
+- 2026-12-07 (#44): recipe `shellcheck` added (lints shell scripts) and run by `verify`. No `install` recipe:
+  `scripts/install.sh` is for end users on their host, not run from the devcontainer.

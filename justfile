@@ -55,9 +55,14 @@ verify:
     uv lock --check
     just format-check
     just lint
+    just shellcheck
     just type-check
     just test
     just build
+
+# Lint shell scripts (scripts/install.sh is run by end users on their host, not here)
+shellcheck:
+    shellcheck scripts/*.sh .devcontainer/*.sh
 
 # Start the isolated dev keyring (Secret Service on a private bus) inside the devcontainer
 dev-keyring:
