@@ -769,6 +769,7 @@ Everything runs inside the devcontainer; the [`justfile`](justfile) is the only 
 devcontainer up --workspace-folder .
 devcontainer exec --workspace-folder . just verify      # format, lint, types, tests, build
 devcontainer exec --workspace-folder . just live login  # live test with an isolated dev keyring
+devcontainer exec --workspace-folder . just security    # vuln/secret/workflow scans (network; also weekly in CI)
 ```
 
 Architecture: [overview](docs/architecture/overview.md), [ADRs](docs/architecture/adrs/README.md),

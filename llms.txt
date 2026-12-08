@@ -77,4 +77,5 @@ Start with AGENTS.md (rules, workflow, how to resume). Open only the ADRs/core-c
 - [.devcontainer/](.devcontainer/): dev environment
 - [.python-version](.python-version): pinned Python
 - [.github/workflows/ci.yml](.github/workflows/ci.yml): CI runs `just verify` in devcontainer
+- [.github/workflows/security.yml](.github/workflows/security.yml): weekly `just security` (pip-audit, ruff S, gitleaks, zizmor); opens/updates one findings issue
 - [SECURITY.md](SECURITY.md), [LICENSE](LICENSE)

@@ -1,0 +1,60 @@
+name: security
+
+# Weekly security scan (#46, ADR-20261026-supply-chain-pinning amendment 2026-12-07).
+# `scan` runs `just security` in the devcontainer with read-only contents. On failure, `report`
+# (issues: write only, no checkout, no repo code) opens or comments on one tracking issue that
+# links the run; scanner output stays in the run's job summary, never in the issue.
+on:
+  schedule:
+    - cron: "0 18 * * 1" # Monday 18:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # gitleaks scans the full history
+      - uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450
+        with:
+          push: never
+          runCmd: just security
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f dist/security-report.md ]; then
+            cat dist/security-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No report produced (scan did not start)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  report:
+    needs: scan
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update tracking issue
+        run: |
+          title="Weekly security scan findings"
+          body="Security scan failed: $RUN_URL (see the job summary)."
+          num="$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi

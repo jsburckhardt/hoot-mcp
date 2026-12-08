@@ -26,3 +26,20 @@ We will: pin direct dependencies to exact versions and commit `uv.lock` (checked
 ## Related
 - Core-components: CC-dependencies, CC-ci
 - ADRs: ADR-20261026-ci-in-devcontainer
+
+## Amendments
+- 2026-12-07 (#46): weekly security scan. Pinning makes every version deliberate; it does not tell us when a
+  pinned version turns out to be vulnerable. Two complementary controls:
+  - **Dependabot** (unchanged) *proposes* weekly version bumps (uv, actions, docker) as normal PRs.
+  - **`.github/workflows/security.yml`** *detects* problems in what is pinned today: Monday 18:00 UTC + manual
+    dispatch, job `scan` (`contents: read`) runs `just security` in the devcontainer: `pip-audit` on the
+    hash-pinned export of `uv.lock` incl. dev deps (OSV/PyPI advisories), ruff `S` (bandit rules) on `src`,
+    `gitleaks` over full git history (binary pinned by version + sha256 in the Dockerfile; reviewed false
+    positives in `.gitleaksignore`, one reason each), `zizmor --offline` on workflows. Output goes to the job
+    summary only. On failure, job `report` (`issues: write` only, no checkout/repo code) opens or comments on
+    one issue "Weekly security scan findings" with the run link — never scanner output. A finding is fixed
+    by a normal PR (often accepting a Dependabot bump).
+  - Not in `just verify`: the scanners need network, are slower, and a new advisory must not block unrelated PRs.
+  - `pip-audit` and `zizmor` are exact-pinned dev deps; actionlint skipped (zizmor covers workflow security).
+  - When the repo goes public (#45): enable CodeQL (Python) and GitHub secret scanning + push protection;
+    keep the weekly scan for deps and workflows.

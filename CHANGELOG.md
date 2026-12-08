@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `scripts/install.sh [tag] [prefix]`: install a tagged release on Linux/macOS without sudo — checksum-verified
   assets, hash-enforced dependencies, one prefix per version (#44). `just shellcheck` (in `just verify`) lints it.
+- Weekly security scan (#46): `.github/workflows/security.yml` runs `just security` (pip-audit, ruff `S`,
+  gitleaks over git history, zizmor) and opens/updates one "Weekly security scan findings" issue on failure.
+  Dev deps `pip-audit` and `zizmor`; `gitleaks` (sha256-pinned) in the devcontainer.
 
 ### Docs
 - README "Why": why hoot exists and the name; one server per account; note that Microsoft's consent screen

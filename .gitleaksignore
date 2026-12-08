@@ -1,0 +1,10 @@
+# gitleaks false positives in git history (#46). Synthetic test values only, never real secrets.
+# Format: <commit>:<file>:<rule>:<line>. Add a reason for every entry.
+# Synthetic Calendar nextPageToken in a scrubber test fixture.
+0cfafb73498e860835d695470b4ccc2c45d22548:tests/test_record_fixture.py:generic-api-key:655
+# Fake access token "test-token" returned by a test token provider.
+e2228b2ba423a44ccd1990bab70cd070014406a9:tests/tools/test_mail.py:generic-api-key:66
+3f8353d27a7facd9dfa64e1214d528330a234b89:tests/tools/test_mail.py:generic-api-key:58
+# Truncated placeholder bearer token "eyJhbG...dXJl" used in Graph client tests.
+757538b64b4331fb21777f99219c96386ffba488:tests/graph/test_client.py:generic-api-key:16
+565bd2b4dd6de987db07c8f5cad94500b9ed2aa7:tests/graph/test_client.py:generic-api-key:15

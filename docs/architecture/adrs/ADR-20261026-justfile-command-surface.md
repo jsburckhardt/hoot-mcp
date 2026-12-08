@@ -30,3 +30,6 @@ We will define every project command as a root `justfile` recipe (`setup, run, t
 ## Amendments
 - 2026-12-07 (#44): recipe `shellcheck` added (lints shell scripts) and run by `verify`. No `install` recipe:
   `scripts/install.sh` is for end users on their host, not run from the devcontainer.
+- 2026-12-07 (#46): recipe `security` (pip-audit, ruff `S`, gitleaks, zizmor; report in
+  `dist/security-report.md`, non-zero on any finding). Not part of `verify` (needs network); run weekly by
+  `security.yml` (ADR supply-chain-pinning amendment).

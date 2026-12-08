@@ -28,7 +28,7 @@ New work touches this component if it:
 - No OpenTelemetry SDK/exporter installed (test added in #7)
 
 ## Testing
-Recipe: `just verify` (`uv lock --check`).
+Recipe: `just verify` (`uv lock --check`); weekly `just security` audits the lock (pip-audit).
 
 ## Exceptions
 - Changes require an ADR update approved by the owner.
