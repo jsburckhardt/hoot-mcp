@@ -20,22 +20,25 @@ Decision: [ADR-20261026-release-telemetry](architecture/adrs/ADR-20261026-releas
    - `release` (`contents: write`, runs no repo code): downloads the artifact, verifies `SHA256SUMS`, and creates the
      GitHub Release with `--verify-tag` (prerelease if the version has a suffix).
 4. **PyPI trusted publisher (once):** on pypi.org → *Publishing* → add a pending/trusted publisher:
-   project `hoot-mcp`, owner `jsburckhardt`, repository `hoot-mcp`, workflow `publish-pypi.yml`, environment *(none)*.
+   project `hoot-mcp`, owner `jsburckhardt`, repository `hoot-mcp`, workflow `publish-pypi.yml`, environment `pypi`.
+   On GitHub, create the `pypi` environment (Settings → Environments) with the owner as required reviewer.
 5. **Publish:** Actions → *publish-pypi* → *Run workflow* from `main` with `tag = vX.Y.Z` (the job is skipped on
    any other ref). It refuses unless the tag is a published (non-draft) GitHub Release; downloads the release
    assets; downloads the `SHA256SUMS` build artifact of the successful `release.yml` run for that tag (matched by the
    tag's commit SHA) and requires it to equal the release's `SHA256SUMS` (detects assets swapped after release);
-   verifies the checksums; prints them to the job summary; and uploads those checksum-cross-checked bytes to PyPI
-   via OIDC (no tokens).
+   verifies the checksums; prints them to the job summary; checks the build provenance attestation of the sdist and
+   wheel (`gh attestation verify`, signer `release.yml`); waits for the owner's approval of the `pypi` environment;
+   and uploads those bytes to PyPI via OIDC (no tokens).
+   The `release` job attests both files (`actions/attest-build-provenance`). Attestations and environment
+   reviewers need the public repo.
 
 ## Residual risk and follow-ups
 - **The real gate is write access.** Anyone with write access can push a tag, dispatch `publish-pypi` or edit
   workflows on `main`; an actor with write access could also delete and re-run a release and its artifact
   consistently. The cross-check detects asset swaps by others, not a malicious maintainer. Keep write access to
   the owner.
-- Not available on a free private repo, to adopt when the repo is public (or on a paid plan): a `pypi`
-  environment with a required reviewer for `publish-pypi`; tag rulesets (signed, owner-only `v*` tags);
-  immutable releases; artifact attestations (`actions/attest-build-provenance`).
+- Still to adopt (owner settings): tag rulesets (signed, owner-only `v*` tags); immutable releases.
+  Done with going public (#45): `pypi` environment with required reviewer; artifact attestations.
 
 ## Consuming (hash-enforced)
 `bash scripts/install.sh [vX.Y.Z] [prefix]` does the steps below (prefix `~/.local/share/hoot-mcp/vX.Y.Z`,

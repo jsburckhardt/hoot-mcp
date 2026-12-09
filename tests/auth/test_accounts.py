@@ -447,9 +447,9 @@ def test_cli_logout_names_default_when_named_accounts_exist(
     seed_account(mem_keyring, None, "legacy@example.com", "uid-l")
     seed_account(mem_keyring, "work", WORK_ADDR, "uid-w")
     assert main(["logout"]) == 0
-    assert "Signed out (account (default)): local token cache removed." in capsys.readouterr().out
+    assert "Signed out (default account): local token cache removed." in capsys.readouterr().out
     assert main(["logout"]) == 0
-    assert "Not signed in (account (default))." in capsys.readouterr().out
+    assert "Not signed in (default account)." in capsys.readouterr().out
     assert main(["logout", "--account", "work"]) == 0
     assert "Signed out (account work)" in capsys.readouterr().out
     assert main(["logout"]) == 0  # no named accounts left: v0.1 wording

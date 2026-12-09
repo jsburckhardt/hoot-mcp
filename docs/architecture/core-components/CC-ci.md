@@ -2,7 +2,7 @@
 
 - **Status:** Adopted
 - **Type:** cross-cutting concern
-- **Owns paths:** `.github/**`, `.gitleaksignore`, `scripts/risk.py`, `scripts/install.sh`, `tests/test_risk.py`, `tests/test_workflows.py`, `REVIEW.md`, `docs/release.md` (workflows incl. `release.yml`, `publish-pypi.yml`)
+- **Owns paths:** `.github/**`, `.gitleaksignore`, `scripts/risk.py`, `scripts/install.sh`, `tests/test_risk.py`, `tests/test_workflows.py`, `REVIEW.md`, `docs/release.md`, `PRIVACY.md` (workflows incl. `release.yml`, `publish-pypi.yml`)
 - **Related ADRs:** ADR-20261026-ci-in-devcontainer, ADR-20261026-pr-only-delivery, ADR-20261026-supply-chain-pinning, ADR-20261026-release-telemetry
 
 ## Purpose
@@ -27,8 +27,9 @@ New work touches this component if it:
 - MUST keep `contents: write` only in `release.yml`'s `release` job, which runs no repo code (no checkout/devcontainer); repo code runs only in the read-only `build` job
 - MUST fail `release.yml` unless the tag is normalised PEP 440 `vX.Y.Z[aN|bN|rcN]`, equals `v<pyproject version>`, and its commit is an ancestor of `origin/main`; exactly one sdist and one wheel of that version
 - MUST NOT put `${{ … }}` expressions inside `run:` blocks; pass inputs and refs via `env:`
-- MUST publish to PyPI only via manual `publish-pypi.yml` (`workflow_dispatch`, from `main`, top-level `permissions: {}`, `id-token: write` only on the `publish` job) using trusted publishing — no tokens — and only the assets of a published GitHub Release, checksum-cross-checked against the `release.yml` build artifact for the tag's commit
-- Tag signing is advisory (not enforceable on a free private repo); the effective gate is limiting write access. Follow-ups when public/paid: environment with required reviewer, tag rulesets, immutable releases, artifact attestations
+- MUST publish to PyPI only via manual `publish-pypi.yml` (`workflow_dispatch`, from `main`, top-level `permissions: {}`, `environment: pypi`, `id-token: write` only on the `publish` job) using trusted publishing — no tokens — and only the assets of a published GitHub Release, checksum-cross-checked against the `release.yml` build artifact for the tag's commit and checked with `gh attestation verify` (signer workflow `release.yml`) before upload
+- MUST attest build provenance (`actions/attest-build-provenance`) for sdist and wheel in `release.yml`'s `release` job, the only other job with `id-token: write` (plus `attestations: write`)
+- Tag signing is advisory until tag rulesets exist; the effective gate is limiting write access. Attestations and the `pypi` environment reviewer need the public repo (or a paid plan); follow-ups: tag rulesets, immutable releases
 - MUST NOT use third-party release actions; use `gh` with `github.token`
 - Agents MUST NOT create or push tags; the owner creates signed tags
 - MUST deliver changes via PR; never push to main

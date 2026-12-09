@@ -19,6 +19,7 @@ New work touches this component if it:
 - MUST expose every command as a justfile recipe; docs reference recipes
 - MUST NOT mount the host Docker socket or host secrets without an ADR
 - MUST pin the base image by digest
+- MUST pin devcontainer features by digest (`<id>@sha256:…`; Dependabot `devcontainers` proposes bumps)
 - SHOULD keep features minimal
 
 ## Interfaces

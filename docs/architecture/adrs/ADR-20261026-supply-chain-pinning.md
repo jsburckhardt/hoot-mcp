@@ -43,3 +43,8 @@ We will: pin direct dependencies to exact versions and commit `uv.lock` (checked
   - `pip-audit` and `zizmor` are exact-pinned dev deps; actionlint skipped (zizmor covers workflow security).
   - When the repo goes public (#45): enable CodeQL (Python) and GitHub secret scanning + push protection;
     keep the weekly scan for deps and workflows.
+- 2026-12-09 (#45): devcontainer features are now **pinned by digest** (`<id>@sha256:<digest>`; the devcontainer CLI
+  rejects `<id>:<tag>@sha256:…`), digests resolved from the previous tags (`common-utils:2`, `uv:1`, `just:1`,
+  `github-cli:1`) with `docker buildx imagetools inspect`. This replaces "features on major tags" and the "Digest-pin features too"
+  alternative rejected above: the repo goes public and the image builds CI's environment. Dependabot's
+  `devcontainers` ecosystem proposes digest/version bumps weekly like the other ecosystems.

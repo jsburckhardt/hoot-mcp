@@ -43,6 +43,7 @@ from hoot.config import (
     ENV_ALLOW_MAIL_MARK,
     ENV_ALLOW_MAIL_MOVE,
     ENV_MAIL_MOVE_FOLDERS,
+    FLAGS_HINT,
     GMAIL_MODIFY,
     GMAIL_READONLY,
     GOOGLE_CAPABILITY_SCOPES,
@@ -757,7 +758,7 @@ def status(config: Config) -> GoogleStatus:
     if excess:
         warnings.append(
             f"Granted scopes exceed enabled capabilities ({', '.join(excess)}); "
-            f"review or revoke access at {PERMISSIONS_URL}"
+            f"{FLAGS_HINT} Otherwise review or revoke access at {PERMISSIONS_URL}"
         )
     return GoogleStatus(
         username=None if entry is None else entry.email,
