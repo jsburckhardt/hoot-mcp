@@ -84,10 +84,12 @@ jobs:
       - name: Verify build provenance attestations
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
           for f in dist/*.tar.gz dist/*.whl; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --deny-self-hosted-runners \
               || { echo "::error::no valid release.yml provenance attestation for $f"; exit 1; }
           done
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

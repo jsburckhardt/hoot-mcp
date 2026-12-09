@@ -757,7 +757,7 @@ def status(config: Config) -> GoogleStatus:
     excess = sorted(granted - allowed)
     if excess:
         warnings.append(
-            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}); "
+            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}). "
             f"{FLAGS_HINT} Otherwise review or revoke access at {PERMISSIONS_URL}"
         )
     return GoogleStatus(

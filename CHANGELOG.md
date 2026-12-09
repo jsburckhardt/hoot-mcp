@@ -31,7 +31,8 @@ First release intended for PyPI (`hoot-mcp`), prepared for making the repository
 
 ### Security
 - Dependency fixes: `httpx2` 2.18.0; `opentelemetry-api` 1.46.1 (CVE-2026-126360).
-- Devcontainer features pinned by digest; Dependabot `devcontainers` ecosystem proposes bumps (#45).
+- Devcontainer features locked by `.devcontainer/devcontainer-lock.json` (version + sha256 integrity);
+  Dependabot `devcontainers` ecosystem proposes bumps (#45).
 
 ### Docs
 - README "Why": why hoot exists and the name; one server per account; note that Microsoft's consent screen

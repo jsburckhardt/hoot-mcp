@@ -180,6 +180,8 @@ def test_release_attests_and_publish_verifies() -> None:
     text = "\n".join(publish)
     assert text.count('gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"') == 1
     assert "for f in dist/*.tar.gz dist/*.whl" in text
+    assert '--source-ref "refs/tags/$TAG" --deny-self-hosted-runners' in text
+    assert "TAG: ${{ inputs.tag }}" in text
     assert text.index("gh attestation verify") < text.index("pypa/gh-action-pypi-publish")
 
 

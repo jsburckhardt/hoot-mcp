@@ -3,6 +3,9 @@
 Decision: [ADR-20261026-release-telemetry](architecture/adrs/ADR-20261026-release-telemetry.md). Workflows: CC-ci.
 
 ## Release procedure (owner)
+0. **Before the first public tag (v0.7.0), in this order:** make the repo public, then create the `pypi`
+   environment (step 4), and only then push the `v0.7.0` tag. Attestations are unavailable on free private
+   repos and the `release` job fails closed (no `if:` workaround), so a tag pushed while private yields no release.
 1. **PR:** bump `version` in `pyproject.toml` (the only version source; `hoot.__version__` reads package
    metadata) and add a `CHANGELOG.md` entry. Merge after the normal gates.
 2. **Tag (owner only — agents never tag):** on a commit that is on `main` (the workflow refuses otherwise).

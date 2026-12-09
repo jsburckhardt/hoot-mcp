@@ -14,8 +14,9 @@ them). hoot passes this data over stdio to the MCP client (AI agent) you connect
 ## Where data goes
 - **Between your machine and Microsoft Graph or Google APIs only** (Gmail, Google Calendar, sign-in).
 - **Tokens** are stored in your operating system's keyring on your machine.
-- **No telemetry, analytics or crash reporting.** hoot stores no mail or calendar content and logs no
-  content, tokens or message ids.
+- **No telemetry, analytics or crash reporting.** hoot stores no mail or calendar content and is designed not
+  to log message content, tokens or message ids (rule: `docs/architecture/core-components/CC-logging.md`,
+  enforced by `tests/test_logging.py`).
 - **The author collects no data** and cannot see your tokens, mail or calendar.
 
 What your MCP client or AI provider does with the data hoot returns is governed by their policies, not this one.
@@ -23,9 +24,10 @@ What your MCP client or AI provider does with the data hoot returns is governed 
 ## Google user data
 hoot's use and transfer of information received from Google APIs adheres to the
 [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy),
-including the Limited Use requirements. Google user data is used only to provide hoot's features to you on
-your machine; it is not sold, not used for advertising, not transferred to the author or any third party,
-and not used to train AI/ML models by hoot.
+including the Limited Use requirements. Google user data is used only to provide the hoot features you use.
+It is not transferred to the author. It is transferred only to the MCP client (AI agent) you configure, at
+your direction, to provide those features. It is not sold and not used for advertising, and hoot does not
+use it to train AI/ML models; the MCP client or AI provider you choose is responsible for its own handling.
 
 ## Revoking access
 - `hoot logout` deletes the local tokens (for Google it also revokes the grant).

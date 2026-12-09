@@ -458,7 +458,7 @@ def status(config: Config) -> AuthStatus:
     excess = sorted(s for s in granted if s.lower() not in allowed)
     if excess:
         warnings.append(
-            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}); "
+            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}). "
             f"{FLAGS_HINT} Otherwise review or revoke consent at {CONSENT_URL}"
         )
     return AuthStatus(

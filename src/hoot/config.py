@@ -23,7 +23,7 @@ ENV_ALLOW_MAIL_MARK = "HOOT_ALLOW_MAIL_MARK"
 ENV_ALLOW_MAIL_MOVE = "HOOT_ALLOW_MAIL_MOVE"
 # `hoot status` judges scopes by the flags in ITS shell, not the MCP client's server env.
 FLAGS_HINT = (
-    f"if a capability flag ({ENV_ALLOW_MAIL_MARK}, {ENV_ALLOW_MAIL_MOVE}) is set only in the "
+    f"If a capability flag ({ENV_ALLOW_MAIL_MARK}, {ENV_ALLOW_MAIL_MOVE}) is set only in the "
     "MCP client config, set it in this shell too before running `hoot status`."
 )
 ENV_MAIL_MOVE_FOLDERS = "HOOT_MAIL_MOVE_FOLDERS"
