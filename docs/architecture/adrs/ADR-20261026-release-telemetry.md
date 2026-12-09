@@ -45,6 +45,14 @@ We will:
   **Residual risk:** an actor with write access can still push tags, dispatch publishing or alter workflows and
   artifacts consistently; the real gate is keeping write access to the owner. Follow-ups when public/paid:
   `pypi` environment with required reviewer, tag rulesets, immutable releases, artifact attestations.
+- **2026-12-09 (#45, going public):** `release.yml`'s `release` job (no repo code) now also holds `id-token: write` +
+  `attestations: write` and runs `actions/attest-build-provenance` (SHA-pinned) on the sdist and wheel.
+  `publish-pypi.yml`'s job uses `environment: pypi` (owner = required reviewer; the PyPI trusted publisher names
+  this environment) and, with `attestations: read`, runs `gh attestation verify <file> --repo <repo>
+  --signer-workflow <repo>/.github/workflows/release.yml` for both files before upload. Both controls need the
+  **public repo** (attestations and environment reviewers are unavailable on free private repos), so they take
+  effect when the repo goes public; the first PyPI release is v0.7.0. Tag rulesets and immutable releases remain
+  owner settings (#45).
 
 ## Related
 - Core-components: CC-ci, CC-dependencies

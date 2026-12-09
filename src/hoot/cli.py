@@ -140,7 +140,7 @@ def _cmd_logout(config: Config, args: argparse.Namespace) -> int:
     else:
         removed = auth.logout(config)
     label = _logout_label(config)
-    who = f" (account {label})" if label else ""
+    who = " (default account)" if label == DEFAULT_LABEL else f" (account {label})" if label else ""
     print(f"Signed out{who}: local token cache removed." if removed else f"Not signed in{who}.")
     if removed and revoked is not None:
         print(

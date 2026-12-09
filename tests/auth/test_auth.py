@@ -556,6 +556,9 @@ def test_status_warns_excess_scopes(config: Config, mem_keyring: MemoryKeyring) 
     assert len(st.warnings) == 1
     assert "Calendars.ReadWrite" in st.warnings[0]
     assert CONSENT_URL in st.warnings[0]
+    # the flag may be set only in the MCP client config: say to set it in this shell too
+    assert "). If a capability flag (HOOT_ALLOW_MAIL_MARK" in st.warnings[0]
+    assert "this shell too" in st.warnings[0]
 
 
 def test_corrupt_cache_is_auth_required(config: Config, mem_keyring: MemoryKeyring) -> None:

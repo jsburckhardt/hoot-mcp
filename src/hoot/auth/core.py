@@ -26,6 +26,7 @@ from hoot.config import (
     ENV_ALLOW_MAIL_MARK,
     ENV_ALLOW_MAIL_MOVE,
     ENV_MAIL_MOVE_FOLDERS,
+    FLAGS_HINT,
     MAIL_READWRITE_CAPS,
     PROVIDER_GOOGLE,
     PROVIDER_MICROSOFT,
@@ -457,8 +458,8 @@ def status(config: Config) -> AuthStatus:
     excess = sorted(s for s in granted if s.lower() not in allowed)
     if excess:
         warnings.append(
-            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}); "
-            f"review or revoke consent at {CONSENT_URL}"
+            f"Granted scopes exceed enabled capabilities ({', '.join(excess)}). "
+            f"{FLAGS_HINT} Otherwise review or revoke consent at {CONSENT_URL}"
         )
     return AuthStatus(
         username=username, granted_scopes=granted, expires_at=expires_at, warnings=tuple(warnings)

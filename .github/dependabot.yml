@@ -9,3 +9,6 @@ updates:
   - package-ecosystem: docker
     directory: /.devcontainer
     schedule: { interval: weekly }
+  - package-ecosystem: devcontainers # bumps the feature digests in devcontainer.json
+    directory: /
+    schedule: { interval: weekly }

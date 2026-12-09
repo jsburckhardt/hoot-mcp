@@ -148,13 +148,41 @@ def test_contents_write_only_in_release_job(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", ALL)
-def test_id_token_only_in_publish_job(name: str) -> None:
+def test_id_token_only_in_publish_and_attest_jobs(name: str) -> None:
     lines = _lines(name)
-    allowed = _jobs(lines).get("publish", []) if name == "publish-pypi.yml" else []
+    job = {"publish-pypi.yml": "publish", "release.yml": "release"}.get(name)
+    allowed = _jobs(lines).get(job, []) if job else []
     total = sum("id-token" in line for line in lines)
     assert total == sum("id-token" in line for line in allowed)
-    if name == "publish-pypi.yml":
+    if job:
         assert total == 1
+
+
+@pytest.mark.parametrize("name", ALL)
+def test_attestations_write_only_in_release_job(name: str) -> None:
+    lines = _lines(name)
+    allowed = _jobs(lines).get("release", []) if name == "release.yml" else []
+    total = sum("attestations: write" in line for line in lines)
+    assert total == sum("attestations: write" in line for line in allowed)
+    assert total == (1 if name == "release.yml" else 0)
+
+
+def test_release_attests_and_publish_verifies() -> None:
+    release = "\n".join(_jobs(_lines("release.yml"))["release"])
+    assert _job_permissions(_jobs(_lines("release.yml"))["release"]) == {
+        "contents": "write",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert "actions/attest-build-provenance@" in release
+    publish = _jobs(_lines("publish-pypi.yml"))["publish"]
+    assert "    environment: pypi" in [line.split("#")[0].rstrip() for line in publish]
+    text = "\n".join(publish)
+    assert text.count('gh attestation verify "$f" --repo "$GITHUB_REPOSITORY"') == 1
+    assert "for f in dist/*.tar.gz dist/*.whl" in text
+    assert '--source-ref "refs/tags/$TAG" --deny-self-hosted-runners' in text
+    assert "TAG: ${{ inputs.tag }}" in text
+    assert text.index("gh attestation verify") < text.index("pypa/gh-action-pypi-publish")
 
 
 def test_release_build_and_release_split() -> None:

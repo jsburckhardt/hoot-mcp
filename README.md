@@ -34,7 +34,7 @@ See the [threat model](docs/threat-model.md) for what this does and does not pro
 
 ## Status
 
-**v0.6.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup) (with [several Google calendars](#google-calendars));
+**v0.7.0** — read-only mail and calendar for Microsoft and [Google](#google-gmail--calendar-setup) (with [several Google calendars](#google-calendars));
 [multiple named accounts](#multiple-accounts); opt-in [`mark_read`](#marking-mail-as-read-opt-in) and (Microsoft only)
 [`move_messages`](#moving-mail-to-configured-folders-opt-in) per account. Linux and macOS; Windows is not supported.
 Calendar write (v2) is designed but not implemented; its flag is accepted and has no effect.
@@ -97,7 +97,7 @@ Requires [uv](https://docs.astral.sh/uv/) (it provides Python 3.12 if needed) an
 
 ```sh
 bash scripts/install.sh            # latest release
-bash scripts/install.sh v0.6.0     # a specific tag; optional 2nd arg: install prefix
+bash scripts/install.sh v0.7.0     # a specific tag; optional 2nd arg: install prefix
 ```
 
 It installs into `~/.local/share/hoot-mcp/<tag>/venv` (versions side by side; re-running an installed tag
@@ -105,12 +105,12 @@ is a no-op) and prints the `hoot` path plus an MCP config snippet. What it does,
 ([docs/release.md](docs/release.md)): warns if the tag is not a verified signed tag (advisory), then
 
 ```sh
-gh release download v0.6.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
+gh release download v0.7.0 --repo jsburckhardt/hoot-mcp --dir hoot-release
 (cd hoot-release && sha256sum -c --strict SHA256SUMS)
-uv venv ~/.local/share/hoot-mcp/v0.6.0/venv --python 3.12
-VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.6.0/venv uv pip install --require-hashes -r hoot-release/requirements.lock
-VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.6.0/venv uv pip install --no-deps hoot-release/hoot_mcp-0.6.0-py3-none-any.whl
-~/.local/share/hoot-mcp/v0.6.0/venv/bin/hoot --version
+uv venv ~/.local/share/hoot-mcp/v0.7.0/venv --python 3.12
+VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.7.0/venv uv pip install --require-hashes -r hoot-release/requirements.lock
+VIRTUAL_ENV=~/.local/share/hoot-mcp/v0.7.0/venv uv pip install --no-deps hoot-release/hoot_mcp-0.7.0-py3-none-any.whl
+~/.local/share/hoot-mcp/v0.7.0/venv/bin/hoot --version
 ```
 
 Checksums detect corrupted or mismatched downloads, not a compromised release: trust rests on the GitHub
@@ -573,7 +573,7 @@ the variable but never echoes its value.
 | `HOOT_ALLOW_MAIL_MARK` | `false` | `true`/`false`. Enables [`mark_read`](#marking-mail-as-read-opt-in) for this server's account (needs `Mail.ReadWrite` consent) |
 | `HOOT_ALLOW_MAIL_MOVE` | `false` | `true`/`false`. Enables [`move_messages`](#moving-mail-to-configured-folders-opt-in) for this server's account (needs `Mail.ReadWrite` / Google `gmail.modify` consent **and** `HOOT_MAIL_MOVE_FOLDERS`) |
 | `HOOT_MAIL_MOVE_FOLDERS` | — (none) | Comma-separated top-level folder names (Google: user-label names) `move_messages` may move into, e.g. `ole` (max 10; 1–64 ASCII letters, digits, space, `-`, `_`, `.`; spaces around commas are ignored; distinct ignoring case) |
-| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.6.0** (`hoot status` warns) |
+| `HOOT_ALLOW_CALENDAR_WRITE` | `false` | `true`/`false`. Reserved for v2; **no effect in v0.7.0** (`hoot status` warns) |
 | `HOOT_PROVIDER` | `microsoft` | `microsoft` or `google`: which account type `hoot serve` (and, without `--provider`, `login`/`status`/`logout`) uses |
 | `HOOT_GOOGLE_CLIENT_ID` | — (required for google) | Desktop-app OAuth client ID, `<number>-<id>.apps.googleusercontent.com` |
 | `HOOT_GOOGLE_CLIENT_SECRET` | — (required for google) | Its client secret; never echoed or logged |
@@ -601,6 +601,9 @@ Microsoft also gets `offline_access` so hoot can refresh tokens silently; Google
   `hoot status` warns and no write tools are registered. Revoke old consent at
   <https://account.live.com/consent/Manage> (Google: `hoot logout --provider google` or
   <https://myaccount.google.com/permissions>) and run `hoot login` again.
+  `hoot status` judges this by the `HOOT_ALLOW_*` flags in **its own shell**: if a flag is set only in
+  the MCP client's `env`, set it in the shell too (e.g. `HOOT_ALLOW_MAIL_MARK=true hoot status`) or the
+  warning is a false alarm.
 
 Design: [ADR scope-capability-model](docs/architecture/adrs/ADR-20261026-scope-capability-model.md).
 
@@ -613,6 +616,10 @@ unknown — the flag may or may not have changed. One call has an overall 60 s b
 then report `error`/`timeout`. hoot keeps no record of the previous read state, and an agent can page
 through and mark a whole mailbox 50 ids at a time, so **require client approval for `mark_read`**
 (don't auto-approve it). The server logs (INFO) only how many messages changed, never ids.
+
+Microsoft write ids are checked strictly (`A-Z a-z 0-9 _ - = +` only): a message id containing `/`
+can be read but not marked or moved — `mark_read`/`move_messages` reject the whole call with
+`invalid_input` before any request. (Gmail ids are hex and never contain `/`.)
 
 Microsoft Graph has no narrower permission for this than **`Mail.ReadWrite`**, which also allows
 moving and deleting mail (not sending). hoot itself can only ever send
@@ -750,7 +757,7 @@ and can also send data elsewhere (web requests, other MCP servers, shell) is the
 | No `move_messages` tool | `HOOT_ALLOW_MAIL_MOVE` or `HOOT_MAIL_MOVE_FOLDERS` missing in the server's `env`, `Mail.ReadWrite` / `gmail.modify` not granted (server log / `hoot status` warns) | See [Moving mail](#moving-mail-to-configured-folders-opt-in) / [Gmail](#move_messages-on-gmail); re-run `hoot login` with both set |
 | `move_messages`: folder not found exactly once | No top-level folder with that name (nested folders are not searched), or two match | Create/rename the folder at the top level in Outlook |
 | No `mark_read` tool | Flag missing in the server's `env`, or `Mail.ReadWrite` not granted (server log warns) | See [Marking mail as read](#marking-mail-as-read-opt-in); re-run `hoot login --account NAME` with the flag set, restart the client |
-| No calendar write tools | Expected in v0.6.0 | Calendar write is planned for v2 |
+| No calendar write tools | Expected in v0.7.0 | Calendar write is planned for v2 |
 | Google: "Access blocked" / `access_denied` / "Google hasn't verified this app" | App in *Testing* and your address is not a test user; or you clicked *Back to safety*; or the scopes are missing from Data access | Add yourself under **Audience → Test users** (or publish the app), then on the warning click **Advanced → Go to … (unsafe)**; check both APIs are enabled and the scopes are listed |
 | Google: `redirect_uri_mismatch` | The client is not a **Desktop app** (e.g. *Web application*) | Create a new client of type **Desktop app** and use its ID and secret |
 | Google: `auth_required` "… refresh token expired or revoked (apps in publishing status Testing expire after 7 days)" | `invalid_grant`: app in Testing (7-day expiry), access removed at myaccount.google.com, or password change | `hoot login --provider google --account NAME` again; publish the app to avoid weekly re-login |
@@ -778,6 +785,7 @@ Architecture: [overview](docs/architecture/overview.md), [ADRs](docs/architectur
 ## Security
 
 Please report vulnerabilities privately — see [SECURITY.md](SECURITY.md).
+Privacy: hoot collects nothing; see [PRIVACY.md](PRIVACY.md).
 Threat model: [docs/threat-model.md](docs/threat-model.md).
 
 ## License

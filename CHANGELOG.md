@@ -6,16 +6,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-09
+
+First release intended for PyPI (`hoot-mcp`), prepared for making the repository public (#45).
+
 ### Added
 - `scripts/install.sh [tag] [prefix]`: install a tagged release on Linux/macOS without sudo — checksum-verified
   assets, hash-enforced dependencies, one prefix per version (#44). `just shellcheck` (in `just verify`) lints it.
 - Weekly security scan (#46): `.github/workflows/security.yml` runs `just security` (pip-audit, ruff `S`,
   gitleaks over git history, zizmor) and opens/updates one "Weekly security scan findings" issue on failure.
   Dev deps `pip-audit` and `zizmor`; `gitleaks` (sha256-pinned) in the devcontainer.
+- `PRIVACY.md`: privacy policy (self-hosted, no data collected by the author, no telemetry, Google API Services
+  User Data Policy / Limited Use, how to revoke); used as the Google OAuth app's privacy-policy URL (#45).
+- Release: build provenance attestations for sdist and wheel (`actions/attest-build-provenance`), verified by
+  `publish-pypi` with `gh attestation verify` before upload; `publish-pypi` runs in the `pypi` environment
+  (owner as required reviewer). Both take effect once the repo is public (#45).
+
+### Changed
+- `hoot status`: the "Granted scopes exceed enabled capabilities" warning now says that `HOOT_ALLOW_*` flags
+  set only in the MCP client config must also be set in the shell running `hoot status` (#45).
+
+### Fixed
+- `hoot logout` for the unnamed account printed `(account (default))`; now `(default account)` (#45).
+
+### Security
+- Dependency fixes: `httpx2` 2.18.0; `opentelemetry-api` 1.46.1 (CVE-2026-126360).
+- Devcontainer features locked by `.devcontainer/devcontainer-lock.json` (version + sha256 integrity);
+  Dependabot `devcontainers` ecosystem proposes bumps (#45).
 
 ### Docs
 - README "Why": why hoot exists and the name; one server per account; note that Microsoft's consent screen
   shows your own app as "unverified" (#43).
+- README: Microsoft message ids containing `/` can be read but not marked or moved (#45).
 
 ## [0.6.0] - 2026-11-07
 

@@ -268,6 +268,8 @@ def test_status_over_scope_warns(mem_keyring: MemoryKeyring) -> None:
     warnings = auth.status(gconfig()).warnings
     assert any("exceed enabled capabilities" in w and GMAIL_MODIFY in w for w in warnings)
     assert any("myaccount.google.com/permissions" in w for w in warnings)
+    # the flag may be set only in the MCP client config: say to set it in this shell too
+    assert any("HOOT_ALLOW_MAIL_MARK" in w and "this shell too" in w for w in warnings)
 
 
 def test_status_calendar_write_inert(mem_keyring: MemoryKeyring) -> None:

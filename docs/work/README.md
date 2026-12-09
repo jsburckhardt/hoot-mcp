@@ -32,3 +32,4 @@ One folder per issue. **Status lives in GitHub, not here:** follow the issue/PR 
 | [20261107-gmail-move](20261107-gmail-move/) | Gmail move_messages to configured labels (v0.6) | [#60](https://github.com/jsburckhardt/hoot-mcp/issues/60) | [#61](https://github.com/jsburckhardt/hoot-mcp/pull/61) |
 | [20261207-why-and-install](20261207-why-and-install/) | Why hoot + install-from-source script | [#43](https://github.com/jsburckhardt/hoot-mcp/issues/43), [#44](https://github.com/jsburckhardt/hoot-mcp/issues/44) | TBD |
 | [20261207-security-scan](20261207-security-scan/) | Weekly security scan workflow | [#46](https://github.com/jsburckhardt/hoot-mcp/issues/46) | TBD |
+| [20261209-prepare-public](20261209-prepare-public/) | Prepare going public and PyPI (v0.7.0) | [#45](https://github.com/jsburckhardt/hoot-mcp/issues/45) | TBD |
