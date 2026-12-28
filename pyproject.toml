@@ -10,7 +10,7 @@ authors = [{ name = "Juan Burckhardt" }]
 dependencies = [
     "httpx2==2.18.0",
     "keyring==25.7.0",
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "msal==1.39.0",
 ]
 
